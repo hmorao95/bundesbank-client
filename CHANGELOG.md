@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com),
+and this project adheres to [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-11
+
+### Added
+
+- `Bundesbank` client for the Deutsche Bundesbank's SDMX web service
+  (`api.statistiken.bundesbank.de/rest`, no key): `dataflows` (with search),
+  `dimensions`, `codes`, `build_key` (codes checked against the code lists),
+  `availability` (each series' title, unit, first and last period and latest
+  value, in one request), `data`, `series` (by Bundesbank series id, such as
+  `BBEX3.D.USD.EUR.BB.AC.000`), the `to_csv`/`to_excel`/`to_parquet`/`to_json`
+  writers, `new_observations` and `update_csv`.
+- The typed long frame (key, each dimension's code, `time_period`, `date` at
+  the period start, `obs_value`, every attribute), a wide frame and the tidy
+  shape (`date`, the key's dimensions, `value`, and `unit` from `BBK_UNIT`
+  with `BBK_UNIT_MULT` folded in); polars output (`as_polars=True`, `polars`
+  extra). English texts by default, German with `lang="de"`.
+- SDMX parsing from `wrapkit.sdmx`; the Bundesbank's `;`-separated CSV is
+  re-written with commas first, and period bounds go out as days, since the
+  service refuses bounds coarser than a series' frequency.
+- `RATE_LIMIT`: no published limit, so a conservative 30 requests a minute,
+  shared by every client in the process; a faster `requests_per_second`
+  raises `RateLimitError`. 5xx answers are retried.
+- `BundesbankError` for error answers (with the service's JSON `detail`),
+  `BotChallengeError` should a challenge page ever appear; "no match" answers
+  (404) are empty frames; ZIP answers (over 200 series) are refused clearly.
+- Incremental CSV updates (long or tidy) that re-fetch a look-back window
+  (`lookback_days`, 730 by default) and upsert.
+- python-fire CLI (`bundesbank`) with `dataflows`, `dimensions`, `codes`,
+  `build-key`, `availability`, `data`, `series` and `update-csv`.
+- No response cache: nothing is stored on disk unless exported.
+- Network-mocked test suite on synthetic fixtures, one opt-in live test,
+  Sphinx docs.
+
+[Unreleased]: https://github.com/hmorao95/bundesbank-client/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/bundesbank-client/releases/tag/v0.1.0

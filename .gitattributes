@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# The SDMX-CSV fixtures keep the service's bytes: a BOM and CRLF blank lines.
+tests/fixtures/*.csv -text

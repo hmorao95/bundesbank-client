@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "bundesbank-client"
+abstract: >-
+  A small Python wrapper for the Deutsche Bundesbank's time-series database, served by its SDMX REST web service. It lists dataflows, their dimensions and codes, builds series keys from dimension values, shows what a key holds, and fetches Bundesbank statistics by key or by series id into typed long, wide or tidy pandas or polars DataFrames, with incremental CSV updates and a command-line interface.
+type: software
+authors:
+  - family-names: "Morão"
+    given-names: "Hugo"
+    email: "132693995+hmorao95@users.noreply.github.com"
+version: "0.1.0"
+date-released: "2026-12-11"
+license: MIT
+repository-code: "https://github.com/hmorao95/bundesbank-client"
+url: "https://github.com/hmorao95/bundesbank-client"
+keywords:
+  - bundesbank
+  - sdmx
+  - statistics
+  - economics
+  - python
+references:
+  - type: data
+    title: "Deutsche Bundesbank time-series databases"
+    authors:
+      - name: "Deutsche Bundesbank"
+    url: "https://www.bundesbank.de/en/statistics/time-series-databases"
+    notes: "Underlying data accessed through this wrapper. Quote the source as the Bundesbank asks: \"Source: Deutsche Bundesbank\", with the series id and access date."
