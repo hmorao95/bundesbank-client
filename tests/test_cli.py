@@ -1,0 +1,130 @@
+"""Tests for bundesbank.cli; the network is faked throughout."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import fire
+import pytest
+
+from bundesbank import cli
+from fakes import DAILY, MONTHLY, FakeService
+
+
+def run_cli(args: list[str]) -> str:
+    """Run cli."""
+    result = fire.Fire(cli._Cli, command=args)
+    return str(result)
+
+
+def test_cli_browse(service: FakeService) -> None:
+    """Check cli browse."""
+    assert "BBEX3" in run_cli(["dataflows", "--search", "exchange"])
+    assert "BBK_STD_FREQ" in run_cli(["dimensions", "BBEX3"])
+    assert "US dollar" in run_cli(["codes", "BBEX3", "BBK_STD_CURRENCY"])
+    assert (
+        run_cli(
+            ["build-key", "BBEX3", "--dims", "BBK_STD_FREQ=D;;BBK_STD_CURRENCY=USD+JPY"]
+        )
+        == "D.USD+JPY...."
+    )
+    assert "1999-01" in run_cli(["availability", "BBEX3", "M..EUR.BB.AC.A01"])
+    assert "No observations." in run_cli(
+        ["availability", "BBEX3", "--dims", "BBK_STD_FREQ=Q"]
+    )
+
+
+def test_cli_data_and_series(service: FakeService, tmp_path: Path) -> None:
+    """Check cli data and series."""
+    text = run_cli(["data", "BBEX3", MONTHLY, "--start", "2026-06"])
+    assert "obs_value" in text
+    assert "bbk_title_eng" not in text  # only the main columns are printed
+    assert "date" in run_cli(["data", "BBEX3", MONTHLY, "--wide"])
+    assert "bbk_std_currency" in run_cli(
+        ["series", f"BBEX3.{DAILY},BBEX3.{MONTHLY}", "--tidy"]
+    )
+    out = tmp_path / "fx.parquet"
+    assert "Wrote 6 rows" in run_cli(["series", f"BBEX3.{DAILY}", "--out", str(out)])
+    assert out.exists()
+    assert "No observations." in run_cli(["data", "BBEX3", "Q.X.EUR.BB.AC.000"])
+
+
+def test_cli_update_and_lang(service: FakeService, tmp_path: Path) -> None:
+    """Check cli update and lang."""
+    path = tmp_path / "fx.csv"
+    text = run_cli(
+        [
+            "update-csv",
+            str(path),
+            "BBEX3",
+            "--dims",
+            "BBK_STD_FREQ=M;BBK_STD_CURRENCY=USD+JPY;BBK_ERX_PARTNER_CURRENCY=EUR;BBK_ERX_SERIES_TYPE=BB;BBK_ERX_RATE_TYPE=AC;BBK_ERX_SUFFIX=A01",
+            "--tidy",
+        ]
+    )
+    assert text.startswith("Wrote 6 new/revised rows")
+    run_cli(["data", "BBEX3", DAILY, "--lang", "de"])
+    assert service.calls[-1][1][0] == ("lang", "de")
+
+
+def test_cli_bad_dims(service: FakeService) -> None:
+    """Check cli bad dims."""
+    with pytest.raises(ValueError, match="DIMENSION=CODE"):
+        run_cli(["build-key", "BBEX3", "--dims", "BBK_STD_FREQ"])
+
+
+def test_main_error_exit(
+    service: FakeService, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Check main error exit."""
+    with pytest.raises(SystemExit) as info:
+        cli.main(["data", "BBEX3", "D/USD"])
+    assert info.value.code == 1
+    assert "Error: " in capsys.readouterr().err
+
+
+def test_main_returns_none(
+    service: FakeService, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Check main returns none."""
+    assert cli.main(["build-key", "BBEX3"]) is None  # type: ignore[func-returns-value]
+    assert "....." in capsys.readouterr().out
+
+
+def test_entry_point(
+    service: FakeService,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Check entry point."""
+    monkeypatch.setattr(
+        sys, "argv", ["bundesbank", "build-key", "BBEX3", "--dims", "BBK_STD_FREQ=D"]
+    )
+    assert cli.cli() is None  # type: ignore[func-returns-value]
+    assert "D....." in capsys.readouterr().out
+
+
+def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check utf8 pipes."""
+
+    class Stream:
+        def __init__(self) -> None:
+            """Start with no calls recorded."""
+            self.encoding = "cp1252"
+
+        @staticmethod
+        def isatty() -> bool:
+            """Pretend to be a pipe."""
+            return False
+
+        def reconfigure(self, encoding: str) -> None:
+            """Take the new encoding."""
+            self.encoding = encoding
+
+    piped = Stream()
+    monkeypatch.setattr("bundesbank.cli.io.TextIOWrapper", Stream)
+    monkeypatch.setattr(sys, "__stdout__", piped)
+    monkeypatch.setattr(sys, "__stderr__", None)
+    cli._utf8_pipes()
+    assert piped.encoding == "utf-8"

@@ -1,0 +1,148 @@
+"""
+The service's SDMX-CSV data answers and the frame shapes built from them.
+
+SDMX parsing (the SDMX-CSV reader, the wide and tidy reshapes) comes from
+:mod:`wrapkit.sdmx`. What is the Bundesbank's own stays here: its SDMX-CSV
+uses ``;`` between fields when the answer is in German (:func:`_comma_csv`),
+and its unit attributes are ``BBK_UNIT`` and ``BBK_UNIT_MULT``
+(:func:`_to_tidy`).
+"""
+
+from __future__ import annotations
+
+import csv  # Re-writes ";"-separated SDMX-CSV with commas.
+import io  # Reads and writes CSV text.
+from typing import TYPE_CHECKING
+
+from wrapkit import sdmx
+from wrapkit.frames import as_polars as _to_polars
+
+from bundesbank.exceptions import BundesbankError
+
+if TYPE_CHECKING:
+    # Imported only for type checking; used purely in annotations.
+    import pandas as pd
+    import polars as pl
+
+# Distribution name, for the polars install hint.
+_DIST = "bundesbank-client"
+
+# How errors in an answer name the service.
+_SOURCE = "the Bundesbank"
+
+# The long frame's fixed columns, from wrapkit.sdmx.
+_KEY = sdmx.KEY
+_PERIOD = sdmx.PERIOD
+_DATE = sdmx.DATE
+_VALUE = sdmx.VALUE
+_LABEL = sdmx.LABEL
+
+# The Bundesbank's unit attributes, in the long frame.
+_UNIT = "bbk_unit"
+_UNIT_MULT = "bbk_unit_mult"
+
+
+def _comma_csv(text: str) -> str:
+    """
+    Normalise the service's SDMX-CSV 1.0 for :func:`wrapkit.sdmx.typed_frame`.
+
+    The service starts the body with a byte-order mark, separates fields with
+    ``;`` when it answers in German (``,`` in English) and puts a blank line
+    after each series. The answer is re-written with commas, without the
+    mark and the blank lines; quoted fields are kept whole.
+
+    Args:
+        text (str): The CSV body.
+
+    Returns:
+        str: Comma-separated CSV (empty when there are no rows).
+    """
+    body = text.lstrip("﻿")
+    head = body.split("\n", 1)[0]
+    sep = ";" if head.count(";") > head.count(",") else ","
+    rows = [
+        row
+        for row in csv.reader(io.StringIO(body), delimiter=sep)
+        if any(cell.strip() for cell in row)
+    ]
+    if not rows:
+        return ""
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\n").writerows(rows)
+    return out.getvalue()
+
+
+def _long(text: str) -> pd.DataFrame:
+    """
+    Build the typed long frame from a data answer.
+
+    Args:
+        text (str): The SDMX-CSV body.
+
+    Returns:
+        pd.DataFrame: One row per series and observation (empty, without
+        columns, when there are none), sorted by key then date.
+    """
+    frame, _ = sdmx.typed_frame(_comma_csv(text), source=_SOURCE, error=BundesbankError)
+    return frame
+
+
+def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    Reshape a long frame to the tidy shape.
+
+    The unit is the ``BBK_UNIT`` attribute with ``BBK_UNIT_MULT`` (a power of
+    ten) folded in: ``EUR millions``.
+
+    Args:
+        frame (pd.DataFrame): The typed long frame.
+
+    Returns:
+        pd.DataFrame: ``date``, the key's dimensions, ``value`` and ``unit``.
+    """
+    # wrapkit.sdmx.to_tidy reads the multiplier from a column named unit_mult.
+    renamed = (
+        frame.rename(columns={_UNIT_MULT: "unit_mult"})
+        if "unit_mult" not in frame.columns
+        else frame
+    )
+    return sdmx.to_tidy(renamed, unit=_UNIT, dims=sdmx.dimension_columns(frame))
+
+
+def _shaped(
+    frame: pd.DataFrame, *, wide: bool, tidy: bool, polars: bool
+) -> pd.DataFrame | pl.DataFrame:
+    """
+    Reshape a long frame as asked.
+
+    Args:
+        frame (pd.DataFrame): The typed long frame.
+        wide (bool): One column per series key.
+        tidy (bool): The tidy long shape.
+        polars (bool): Convert to polars.
+
+    Returns:
+        pd.DataFrame | pl.DataFrame: The result.
+    """
+    if tidy:
+        frame = _to_tidy(frame)
+    elif wide:
+        frame = sdmx.to_wide(frame)
+    return _to_polars(frame, _DIST) if polars else frame
+
+
+def _attr(row: pd.Series, *names: str) -> object:
+    """
+    Return the first present attribute of a long frame's row.
+
+    Args:
+        row (pd.Series): A row.
+        *names (str): Attribute columns, in order of preference.
+
+    Returns:
+        object: The text, or ``None`` when none is present.
+    """
+    for name in names:
+        if name in row.index and (text := sdmx.cell_text(row[name])):
+            return text
+    return None

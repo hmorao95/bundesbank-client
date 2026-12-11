@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Code moved to the standard wrapper layout: `core.py` was split into
+  `cli.py` (the Fire CLI, `main()` and the `cli()` entry point, moved from
+  `__main__.py`), `client.py` (the `Bundesbank` client and the HTTP choke
+  point), `exceptions.py` (`BundesbankError`, `BotChallengeError`,
+  `RateLimitError`), `keys.py` (`AGENCY`, `KeySpec`, `split_series_id`),
+  `periods.py` (`parse_period`, the day bounds), `sdmx_data.py` (the CSV and
+  frame helpers) and `incremental.py` (the look-back update); the tests were
+  split to match. The console script now targets `bundesbank.cli:cli`.
+  Public imports from `bundesbank` are unchanged.
+- The CLI no longer writes into an `outputs/` folder: a bare `--out`,
+  `--log-file` or `update-csv` filename goes into the current directory, and
+  the repository no longer tracks `outputs/`.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

@@ -63,12 +63,12 @@ In a uv project, run it with `uv run` (with pip, drop that prefix):
 # Find a dataflow
 uv run bundesbank dataflows --search exchange
 
-# The daily euro reference rate against the dollar since 2024, saved to outputs/
+# The daily euro reference rate against the dollar since 2024, saved as usd.csv
 uv run bundesbank series BBEX3.D.USD.EUR.BB.AC.000 --start 2024 --out usd.csv
 ```
 
-A bare output filename is written into an `outputs/` folder in the current
-directory. Pass a path with a directory to write elsewhere.
+A bare output filename is written in the current directory. Pass a path
+with a directory to write elsewhere.
 
 ## Usage from Python
 
@@ -289,7 +289,7 @@ On the command line, two flags work with any command (before or after it):
 # Colored log lines on stderr; stdout keeps only the command's output
 uv run bundesbank series BBEX3.D.USD.EUR.BB.AC.000 --last-n 5 --log-level info
 
-# Also append a full DEBUG log with timestamps (bare names go to outputs/)
+# Also append a full DEBUG log with timestamps to bbk.log
 uv run bundesbank update-csv fx.csv BBEX3 M.USD.EUR.BB.AC.A01 --log-file bbk.log
 ```
 
