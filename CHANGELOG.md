@@ -18,9 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   frame helpers) and `incremental.py` (the look-back update); the tests were
   split to match. The console script now targets `bundesbank.cli:cli`.
   Public imports from `bundesbank` are unchanged.
-- The CLI no longer writes into an `outputs/` folder: a bare `--out`,
-  `--log-file` or `update-csv` filename goes into the current directory, and
-  the repository no longer tracks `outputs/`.
 
 ## [0.1.0] - 2026-12-11
 

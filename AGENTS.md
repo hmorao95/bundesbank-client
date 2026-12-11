@@ -37,8 +37,7 @@ Layout:
   `tests/fixtures/` holds synthetic answers in the service's layout (see its
   `NOTICE.md` for why none are real).
 - `docs/`: Sphinx site (the Docs workflow builds it and uploads the HTML).
-- No `outputs/` folder: the CLI writes to `--out` (a bare filename goes into
-  the current directory).
+- `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
 a PyPI dependency (`wrapkit>=0.5,<0.6`): the package logger and CLI log

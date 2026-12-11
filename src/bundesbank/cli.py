@@ -19,7 +19,7 @@ import sys
 from typing import TYPE_CHECKING
 
 import requests  # Its errors are expected CLI failures.
-from wrapkit.cli import as_text, run, set_parse_fns
+from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
 from wrapkit.io import write_frame
 from wrapkit.log import configure_logging, package_logger
 
@@ -110,7 +110,7 @@ class _Cli:
 
     Each method becomes a subcommand. Tables are returned as text; with
     ``--out`` the result is written instead (the suffix picks CSV, Excel,
-    Parquet or JSON); a bare filename goes into the current directory. A series is
+    Parquet or JSON) and a bare filename goes into ``outputs/``. A series is
     chosen by its Bundesbank id (``series``), or by a dataflow and a key
     string or ``--dims "BBK_STD_FREQ=D;BBK_STD_CURRENCY=USD"`` (``data``).
 
@@ -131,14 +131,14 @@ class _Cli:
                 ``WARNING`` (default, quiet) or ``ERROR``. Log lines go to
                 stderr, so command output on stdout stays clean.
             log_file (str | None): Append a full DEBUG log with timestamps to
-                this file (a bare filename is written in the current directory).
+                this file. A bare filename is written into ``outputs/``.
             lang (str): Language of the series titles and comments: ``en``
                 or ``de``.
         """
         configure_logging(
             _log,
             log_level,
-            log_file or None,
+            resolve_out(log_file) if log_file else None,
             flag=_CLI_HANDLER_FLAG,
         )
         self._bbk = Bundesbank(lang=lang)
@@ -157,7 +157,7 @@ class _Cli:
             str: The table, or a status line naming the file written.
         """
         if out:
-            written = write_frame(frame, out)
+            written = write_frame(frame, resolve_out(out))
             _log.info("Wrote %d rows to %s", len(frame), written)
             return f"Wrote {len(frame):,} rows -> {written}"
         if frame.empty:
@@ -338,8 +338,7 @@ class _Cli:
         Incrementally update a CSV and report the row count.
 
         Args:
-            path (str): CSV to create or update (a bare name is in the
-                current directory).
+            path (str): CSV to create or update; a bare name goes to ``outputs/``.
             flow (str): The dataflow.
             key (str | None): The key string; or use ``--dims``.
             start (str | None): Inclusive first period.
@@ -352,11 +351,12 @@ class _Cli:
         Returns:
             str: A status line with the number of rows added or revised.
         """
+        target = resolve_out(path)
         changed = self._bbk.update_csv(
-            path, flow, _dims(dims) if dims else key, start=as_text(start),
+            target, flow, _dims(dims) if dims else key, start=as_text(start),
             end=as_text(end), lookback_days=lookback_days, tidy=tidy,
         )  # fmt: skip
-        return f"Wrote {len(changed):,} new/revised rows -> {path}"
+        return f"Wrote {len(changed):,} new/revised rows -> {target}"
 
 
 # Fire stores parse functions on the methods themselves; registering them here
