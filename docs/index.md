@@ -9,23 +9,12 @@ their Bundesbank ids as typed, wide or tidy time series.
 from bundesbank import Bundesbank
 ```
 
-```{include} ../README.md
-:start-after: "## Usage from Python"
-:end-before: "## Command line"
-```
+```{toctree}
+:maxdepth: 2
+:caption: Guide
 
-## Command line
-
-```{include} ../README.md
-:start-after: "## Command line"
-:end-before: "## Logging"
-```
-
-## Logging
-
-```{include} ../README.md
-:start-after: "## Logging"
-:end-before: "## Development"
+installation
+usage
 ```
 
 ```{toctree}

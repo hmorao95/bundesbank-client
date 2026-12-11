@@ -1,0 +1,75 @@
+"""
+Period labels and the period bounds sent to the service.
+
+The service refuses a bound coarser than a series' frequency, so
+:func:`_bounds` always sends days (the period's first day, the period's
+last day). Period labels are parsed by :mod:`wrapkit.sdmx`.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pandas as pd  # The period start is a Timestamp.
+from wrapkit import sdmx
+
+if TYPE_CHECKING:
+    # Imported only for type checking; used purely in annotations.
+    import datetime as dt
+
+__all__ = ["parse_period"]
+
+
+def parse_period(label: str) -> pd.Timestamp:
+    """
+    Turn an SDMX period label into the first day of the period.
+
+    The labels follow the frequency: ``2024`` (annual), ``2024-S1``
+    (half-year), ``2024-Q2`` (quarter), ``2024-06`` (month), ``2024-W23``
+    (ISO week, which starts on Monday) and ``2024-06-03`` (day).
+
+    Args:
+        label (str): The label.
+
+    Returns:
+        pd.Timestamp: The period start.
+
+    Raises:
+        ValueError: If ``label`` is not a period label.
+    """  # ruff: ignore[extraneous-docstring-exception] - raised by wrapkit.sdmx.parse_period
+    return sdmx.parse_period(label)
+
+
+def _bounds(
+    start: str | dt.date | None, end: str | dt.date | None
+) -> tuple[str | None, str | None]:
+    """
+    Turn ``start``/``end`` into the days the service is sent.
+
+    The service refuses a bound coarser than a series' frequency
+    (``startPeriod=2024`` for a daily series is HTTP 400 "Period restriction
+    2024 does not match frequency D") but takes a day for any frequency. So a
+    start is sent as its period's first day and an end as its period's last
+    day: ``end="2024"`` covers all of 2024.
+
+    Args:
+        start (str | dt.date | None): Inclusive first period.
+        end (str | dt.date | None): Inclusive last period.
+
+    Returns:
+        tuple[str | None, str | None]: The ISO days (``None`` when not given).
+
+    Raises:
+        ValueError: If a bound is not a period, or the start is after the end.
+    """
+    lo, hi = sdmx.period_bound(start, "start"), sdmx.period_bound(end, "end")
+    first = sdmx.parse_period(lo) if lo else None
+    after = sdmx.period_after(hi) if hi else None
+    if first is not None and after is not None and first >= after:
+        msg = f"start={start!r} is after end={end!r}."
+        raise ValueError(msg)
+    last = after - pd.Timedelta(days=1) if after is not None else None
+    return (
+        first.date().isoformat() if first is not None else None,
+        last.date().isoformat() if last is not None else None,
+    )

@@ -40,7 +40,7 @@ Issues = "https://github.com/hmorao95/bundesbank-client/issues"
 [project.scripts]
 # cli(), not main() directly: the console-script wrapper passes the entry
 # point's return value to sys.exit; cli() returns None and sets UTF-8 pipes.
-bundesbank = "bundesbank.__main__:cli"
+bundesbank = "bundesbank.cli:cli"
 
 [dependency-groups]
 dev = [

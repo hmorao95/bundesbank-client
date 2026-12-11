@@ -5,6 +5,9 @@ from __future__ import annotations
 import pytest
 from wrapkit import http
 
+from bundesbank.client import Bundesbank
+from fakes import FakeService
+
 
 @pytest.fixture(autouse=True)
 def sleeps(
@@ -30,3 +33,21 @@ def sleeps(
         http._SHARED.clear()
         monkeypatch.setattr("wrapkit.http.time.sleep", slept.append)
     return slept
+
+
+@pytest.fixture
+def service(monkeypatch: pytest.MonkeyPatch) -> FakeService:
+    """Service."""
+    fake = FakeService()
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda self, path, params=(), **kw: fake.request(path, params, **kw),
+    )
+    return fake
+
+
+@pytest.fixture
+def client(service: FakeService) -> Bundesbank:
+    """Client."""
+    return Bundesbank()

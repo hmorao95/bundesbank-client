@@ -1,22 +1,23 @@
 API reference
 =============
 
-Client
-------
+Every name below is also importable from :mod:`bundesbank` itself
+(``from bundesbank import Bundesbank``).
 
-.. autoclass:: bundesbank.Bundesbank
+Client (``bundesbank.client``)
+------------------------------
+
+.. autoclass:: bundesbank.client.Bundesbank
    :members:
    :undoc-members:
    :show-inheritance:
 
-Keys, ids and periods
----------------------
+Keys and ids (``bundesbank.keys``)
+----------------------------------
 
-.. autofunction:: bundesbank.split_series_id
+.. autofunction:: bundesbank.keys.split_series_id
 
-.. autofunction:: bundesbank.parse_period
-
-.. data:: bundesbank.KeySpec
+.. data:: bundesbank.keys.KeySpec
 
    What a ``key`` argument accepts: a key string such as
    ``D.USD+JPY.EUR.BB.AC.000`` (an empty part is a wildcard, ``+`` joins
@@ -24,33 +25,40 @@ Keys, ids and periods
    a list of codes or ``None`` (wildcard), or ``None`` for every series of the
    dataflow.
 
-Errors
-------
+Periods (``bundesbank.periods``)
+--------------------------------
 
-.. autoclass:: bundesbank.BundesbankError
+.. autofunction:: bundesbank.periods.parse_period
 
-.. autoclass:: bundesbank.BotChallengeError
+Errors (``bundesbank.exceptions``)
+----------------------------------
+
+.. autoclass:: bundesbank.exceptions.BundesbankError
+
+.. autoclass:: bundesbank.exceptions.BotChallengeError
 
 Constants
 ---------
 
-.. data:: bundesbank.BASE_URL
+.. data:: bundesbank.client.BASE_URL
 
    Root of the Bundesbank's SDMX web service,
    ``https://api.statistiken.bundesbank.de/rest``.
 
-.. data:: bundesbank.AGENCY
+.. data:: bundesbank.keys.AGENCY
 
    The maintenance agency of every dataflow, ``BBK``.
 
-.. data:: bundesbank.RATE_LIMIT
+.. data:: bundesbank.client.RATE_LIMIT
 
    The request limit every client keeps to. The Bundesbank publishes none, so
    the client keeps a conservative 30 requests a minute (one every two
    seconds). A client built with a faster ``requests_per_second`` raises
    ``bundesbank.RateLimitError``.
 
-Command line
-------------
+Command line (``bundesbank.cli``)
+---------------------------------
 
-.. autofunction:: bundesbank.main
+.. autofunction:: bundesbank.cli.main
+
+.. autofunction:: bundesbank.cli.cli

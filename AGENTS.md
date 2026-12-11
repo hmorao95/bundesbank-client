@@ -16,10 +16,24 @@ incremental CSV updates and a python-fire CLI. There is no response cache.
 
 Layout:
 
-- `src/bundesbank/`: the package (`core.py` is the whole implementation;
-  `__init__.py` re-exports and holds `__version__`; `__main__.py` holds the
-  console-script entry point `cli()` and enables `python -m`).
-- `tests/`: network-mocked pytest suite, plus one test marked `live`.
+- `src/bundesbank/`: the package.
+  - `__init__.py`: re-exports the public API and holds `__version__`.
+  - `__main__.py`: only enables `python -m bundesbank` (runs `cli.cli`).
+  - `cli.py`: the Fire CLI (`_Cli`, `main()`) and the console-script entry
+    point `cli()`.
+  - `client.py`: the `Bundesbank` client, the only module that makes HTTP
+    requests (`_request`, error handling, `BASE_URL`, `RATE_LIMIT`).
+  - `exceptions.py`: `BundesbankError`, `BotChallengeError` and wrapkit's
+    `RateLimitError`.
+  - `keys.py`: `AGENCY`, `KeySpec`, `split_series_id`, dataflow references
+    (`_flow_id`) and the code checks against a structure.
+  - `periods.py`: `parse_period` and the day bounds (`_bounds`).
+  - `sdmx_data.py`: the CSV quirk (`_comma_csv`), the long, wide and tidy
+    frames (`_long`, `_to_tidy`, `_shaped`) and the column names.
+  - `incremental.py`: the look-back start and the upsert behind `update_csv`.
+- `tests/`: network-mocked pytest suite, one `test_<module>.py` per module,
+  plus `test_live.py` (one test marked `live`). `fakes.py` holds the fake
+  service and session; `conftest.py` the shared fixtures.
   `tests/fixtures/` holds synthetic answers in the service's layout (see its
   `NOTICE.md` for why none are real).
 - `docs/`: Sphinx site (the Docs workflow builds it and uploads the HTML).
@@ -34,10 +48,11 @@ dataflow references and keys, period labels, the SDMX-ML dataflow and
 structure parsers, the SDMX-CSV reader and the wide and tidy reshapes). Fix
 shared bugs there, release it to PyPI, then bump the requirement here.
 
-What stays here: the request choke point and error handling, the Bundesbank's
-CSV quirk (`_comma_csv`), day bounds (`_bounds`), series ids
-(`split_series_id`), the tidy unit from `BBK_UNIT`/`BBK_UNIT_MULT`
-(`_to_tidy`), `availability`, the look-back update and the CLI.
+What stays here: the request choke point and error handling (`client.py`),
+the Bundesbank's CSV quirk (`sdmx_data._comma_csv`), day bounds
+(`periods._bounds`), series ids (`keys.split_series_id`), the tidy unit from
+`BBK_UNIT`/`BBK_UNIT_MULT` (`sdmx_data._to_tidy`), `availability`, the
+look-back update (`incremental.py`) and the CLI (`cli.py`).
 
 ## Setup
 
@@ -184,7 +199,7 @@ has `lang=en`; `detail` is present only when there is a precise reason.
 - **No caching**: never store API answers on disk; do not add a response
   cache. The only memos are in-memory, per client: the dataflow list and the
   structures.
-- **CLI**: the console script is `bundesbank.__main__:cli`, which returns
+- **CLI**: the console script is `bundesbank.cli:cli`, which returns
   `None` (a returned value would be printed again by `sys.exit` and exit 1)
   and switches redirected stdout/stderr to UTF-8.
 
@@ -199,16 +214,18 @@ has `lang=en`; `detail` is present only when there is a precise reason.
 
 ## Tests
 
-- Feed the fake service in `tests/test_bundesbank.py` (`FakeService.request`,
+- Feed the fake service in `tests/fakes.py` (`FakeService.request`,
   which routes paths to fixtures and treats unknown data paths as "no
   match"; it ignores the bounds, so assert on the parameters sent) by
-  monkeypatching `Bundesbank._request` (the `client` fixture), or pass a
-  `FakeSession` to test `_request` itself.
+  monkeypatching `Bundesbank._request` (the `service` and `client` fixtures
+  in `tests/conftest.py`), or pass a `FakeSession` to test `_request` itself.
 - `tests/conftest.py` records wrapkit's sleeps and clears the shared throttle
   state, so the spacing costs nothing in tests.
 - New fixtures: synthetic, in the service's layout, listed in
   `tests/fixtures/NOTICE.md`.
-- CLI tests drive fire directly: `fire.Fire(core._Cli, command=[...])`.
+- CLI tests drive fire directly: `fire.Fire(cli._Cli, command=[...])`.
+- Patch the module that uses a name: `bundesbank.cli.io.TextIOWrapper`, not
+  the old `bundesbank.__main__` or `bundesbank.core` paths.
 
 ## Citation and data terms
 

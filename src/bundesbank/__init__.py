@@ -7,8 +7,11 @@ securities, the balance of payments, the financial accounts and the
 Bundesbank's other statistics, each dataflow's series addressed by a
 dot-separated key and quoted by the Bundesbank as a full series id
 (``BBEX3.D.USD.EUR.BB.AC.000``). The implementation lives in
-:mod:`bundesbank.core`; the names most callers need are re-exported here, so
-``from bundesbank import Bundesbank`` is enough.
+the modules :mod:`bundesbank.client` (the client), :mod:`bundesbank.cli` (the
+command line), :mod:`bundesbank.exceptions`, :mod:`bundesbank.keys`,
+:mod:`bundesbank.periods`, :mod:`bundesbank.sdmx_data` and
+:mod:`bundesbank.incremental`; the names most callers need are re-exported
+here, so ``from bundesbank import Bundesbank`` is enough.
 
 Exports:
     Bundesbank: The client for dataflows, dimensions, codes, availability
@@ -29,19 +32,11 @@ Exports:
 
 from __future__ import annotations
 
-from bundesbank.core import (
-    AGENCY,
-    BASE_URL,
-    RATE_LIMIT,
-    BotChallengeError,
-    Bundesbank,
-    BundesbankError,
-    KeySpec,
-    RateLimitError,
-    main,
-    parse_period,
-    split_series_id,
-)
+from bundesbank.cli import main
+from bundesbank.client import BASE_URL, RATE_LIMIT, Bundesbank
+from bundesbank.exceptions import BotChallengeError, BundesbankError, RateLimitError
+from bundesbank.keys import AGENCY, KeySpec, split_series_id
+from bundesbank.periods import parse_period
 
 #: The package version (kept equal to pyproject.toml and CITATION.cff).
 __version__ = "0.1.0"

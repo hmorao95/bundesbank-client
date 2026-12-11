@@ -1,5 +1,5 @@
 """
-Client and helpers for the Deutsche Bundesbank time-series database (SDMX REST).
+Client for the Deutsche Bundesbank time-series database (SDMX REST).
 
 The Deutsche Bundesbank publishes its statistics (exchange rates, interest
 rates, money and banking, securities, the balance of payments, the financial
@@ -37,8 +37,7 @@ here: its SDMX-CSV uses ``;`` between fields when the answer is in German
 (:func:`_bounds` sends days), its unit attributes are ``BBK_UNIT`` and
 ``BBK_UNIT_MULT``, and its errors are small JSON documents.
 
-The module also defines a small :class:`_Cli` facade that `python-fire
-<https://github.com/google/python-fire>`_ turns into a command-line interface.
+The command-line interface over the client is in :mod:`bundesbank.cli`.
 
 Data source (no API key needed):
     https://www.bundesbank.de/en/statistics/time-series-databases
@@ -50,75 +49,83 @@ Example:
     >>> bbk.data("BBEX3", "M.USD+JPY.EUR.BB.AC.A01", start="2020", wide=True)
     >>> bbk.availability("BBEX3", "M..EUR.BB.AC.A01")
 
-Command line:
-    bundesbank dataflows --search exchange
-    bundesbank series BBEX3.D.USD.EUR.BB.AC.000 --start 2024-06 --out usd.csv
-    bundesbank update-csv fx.csv BBEX3 M.USD+JPY.EUR.BB.AC.A01 --tidy
 """
 
 from __future__ import annotations
 
-import csv  # Re-writes ";"-separated SDMX-CSV with commas.
-import io  # Reads and writes CSV text.
 import json  # Reads the service's error documents.
 import numbers  # Accepts numpy integers where ints are.
-import re  # Validates series ids.
-from collections.abc import Mapping, Sequence  # Keys and code lists.
+from collections.abc import Mapping  # Keys and code lists.
 from pathlib import Path  # Cross-platform paths for the outputs.
 from typing import TYPE_CHECKING, Any, Literal, overload
 
 import pandas as pd  # The tabular data type returned throughout.
 import requests  # HTTP client for the Bundesbank web service.
 
-# Shared plumbing of the wrappers (logging, retries, frames, SDMX, CLI).
+# Shared plumbing of the wrappers (logging, retries, frames, SDMX).
 from wrapkit import sdmx
-from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
 from wrapkit.frames import as_polars as _to_polars
 from wrapkit.http import (
     RateLimit,
-    RateLimitError,
     RetryPolicy,
     Throttle,
     get_with_retries,
     user_agent,
 )
-from wrapkit.incremental import read_existing, select_new, upsert
+from wrapkit.incremental import read_existing, select_new
 from wrapkit.io import write_frame
-from wrapkit.log import configure_logging, loggable, package_logger
+from wrapkit.log import loggable, package_logger
+
+from bundesbank.exceptions import BotChallengeError, BundesbankError
+from bundesbank.incremental import (
+    _LOOKBACK_DAYS,
+    _apply_update,
+    _checked,
+    _key_value,
+    _lookback_start,
+    _no_wide,
+    _numeric,
+)
+from bundesbank.keys import (
+    AGENCY,
+    _check_codes,
+    _find_component,
+    _flow_id,
+    split_series_id,
+)
+from bundesbank.periods import _bounds
+from bundesbank.sdmx_data import (
+    _DATE,
+    _DIST,
+    _KEY,
+    _PERIOD,
+    _SOURCE,
+    _UNIT,
+    _UNIT_MULT,
+    _VALUE,
+    _attr,
+    _long,
+    _shaped,
+    _to_tidy,
+)
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
     import datetime as dt
+    from collections.abc import Sequence
 
     import polars as pl
     from wrapkit.io import FrameFormat
 
-# Only the public surface is exported; helpers and the CLI facade stay private.
-__all__ = [
-    "AGENCY",
-    "BASE_URL",
-    "RATE_LIMIT",
-    "BotChallengeError",
-    "Bundesbank",
-    "BundesbankError",
-    "KeySpec",
-    "RateLimitError",
-    "main",
-    "parse_period",
-    "split_series_id",
-]
+    from bundesbank.keys import KeySpec
+
+__all__ = ["BASE_URL", "RATE_LIMIT", "Bundesbank"]
 
 # Package name, also the logger name.
 _PACKAGE = "bundesbank"
 
-# Distribution name, for the polars install hint.
-_DIST = "bundesbank-client"
-
 #: Root of the Bundesbank's SDMX web service.
 BASE_URL = "https://api.statistiken.bundesbank.de/rest"
-
-#: The only maintenance agency of the service's dataflows.
-AGENCY = "BBK"
 
 # Where the service is documented.
 _HELP_PAGE = "https://www.bundesbank.de/en/statistics/time-series-databases/help-for-sdmx-web-service"
@@ -147,35 +154,6 @@ _USER_AGENT = user_agent(
 # "," in English).
 _CSV = "application/vnd.sdmx.data+csv;version=1.0.0"
 
-#: What a series key argument accepts: a key string (``D.USD+JPY.EUR.BB.AC.000``;
-#: empty parts are wildcards, ``+`` joins alternatives), a mapping of
-#: dimension ids to a code, a list of codes or ``None`` (wildcard), or
-#: ``None`` for every series of the dataflow.
-KeySpec = str | Mapping[str, str | Sequence[str] | None] | None
-
-# The long frame's fixed columns, from wrapkit.sdmx.
-_KEY = sdmx.KEY
-_PERIOD = sdmx.PERIOD
-_DATE = sdmx.DATE
-_VALUE = sdmx.VALUE
-_LABEL = sdmx.LABEL
-
-# The Bundesbank's unit attributes, in the long frame.
-_UNIT = "bbk_unit"
-_UNIT_MULT = "bbk_unit_mult"
-
-# The tidy shape's compared columns.
-_TIDY_VALUES = ("value", "unit")
-
-# Days re-fetched before the earliest last stored date on an update.
-_LOOKBACK_DAYS = 730
-
-# A full series id: the dataflow, a dot, then the key.
-_SERIES_ID = re.compile(r"^([A-Za-z0-9_@$\-]+)\.([A-Za-z0-9_@$\-+.]+)$")
-
-# Columns the CLI prints for the long shape, when present.
-_MAIN_COLUMNS = (_KEY, _PERIOD, _VALUE, "obs_status", _UNIT, _UNIT_MULT)
-
 # The start of a ZIP archive: the service's answer for too many series.
 _ZIP_MAGIC = b"PK\x03\x04"
 
@@ -188,215 +166,6 @@ _LANGUAGES = ("en", "de")
 # The package logger. As a library it only emits records; the NullHandler keeps
 # them silent until an application (or the CLI) attaches a handler.
 _log = package_logger(_PACKAGE)
-
-# Marks the handlers the CLI installs, so reconfiguring replaces them.
-_CLI_HANDLER_FLAG = "_bundesbank_cli_handler"
-
-# How errors in an answer name the service.
-_SOURCE = "the Bundesbank"
-
-
-class BundesbankError(RuntimeError):
-    """The Bundesbank's web service answered with an error."""
-
-
-class BotChallengeError(BundesbankError):
-    """
-    The service answered with a bot challenge (a CAPTCHA page).
-
-    The client never tries to pass one: the request was refused, and
-    repeating it from the same address will likely be refused too.
-    """
-
-
-# --------------------------------------------------------------------------- #
-# Periods and ids
-# --------------------------------------------------------------------------- #
-def parse_period(label: str) -> pd.Timestamp:
-    """
-    Turn an SDMX period label into the first day of the period.
-
-    The labels follow the frequency: ``2024`` (annual), ``2024-S1``
-    (half-year), ``2024-Q2`` (quarter), ``2024-06`` (month), ``2024-W23``
-    (ISO week, which starts on Monday) and ``2024-06-03`` (day).
-
-    Args:
-        label (str): The label.
-
-    Returns:
-        pd.Timestamp: The period start.
-
-    Raises:
-        ValueError: If ``label`` is not a period label.
-    """  # ruff: ignore[extraneous-docstring-exception] - raised by wrapkit.sdmx.parse_period
-    return sdmx.parse_period(label)
-
-
-def _bounds(
-    start: str | dt.date | None, end: str | dt.date | None
-) -> tuple[str | None, str | None]:
-    """
-    Turn ``start``/``end`` into the days the service is sent.
-
-    The service refuses a bound coarser than a series' frequency
-    (``startPeriod=2024`` for a daily series is HTTP 400 "Period restriction
-    2024 does not match frequency D") but takes a day for any frequency. So a
-    start is sent as its period's first day and an end as its period's last
-    day: ``end="2024"`` covers all of 2024.
-
-    Args:
-        start (str | dt.date | None): Inclusive first period.
-        end (str | dt.date | None): Inclusive last period.
-
-    Returns:
-        tuple[str | None, str | None]: The ISO days (``None`` when not given).
-
-    Raises:
-        ValueError: If a bound is not a period, or the start is after the end.
-    """
-    lo, hi = sdmx.period_bound(start, "start"), sdmx.period_bound(end, "end")
-    first = sdmx.parse_period(lo) if lo else None
-    after = sdmx.period_after(hi) if hi else None
-    if first is not None and after is not None and first >= after:
-        msg = f"start={start!r} is after end={end!r}."
-        raise ValueError(msg)
-    last = after - pd.Timedelta(days=1) if after is not None else None
-    return (
-        first.date().isoformat() if first is not None else None,
-        last.date().isoformat() if last is not None else None,
-    )
-
-
-def split_series_id(series_id: str) -> tuple[str, str]:
-    """
-    Split a Bundesbank series id into its dataflow and key.
-
-    Args:
-        series_id (str): Such as ``BBEX3.D.USD.EUR.BB.AC.000``, as quoted on
-            the Bundesbank's website. Blanks are ignored.
-
-    Returns:
-        tuple[str, str]: The dataflow (``BBEX3``) and the key
-        (``D.USD.EUR.BB.AC.000``).
-
-    Raises:
-        ValueError: If it is not a dataflow followed by a key.
-    """
-    text = re.sub(r"\s+", "", str(series_id))
-    m = _SERIES_ID.match(text)
-    if not m:
-        msg = (
-            f"{series_id!r} is not a Bundesbank series id (the dataflow, a dot, "
-            "then the key, such as BBEX3.D.USD.EUR.BB.AC.000)."
-        )
-        raise ValueError(msg)
-    return m[1], m[2]
-
-
-def _flow_id(flow: str) -> str:
-    """
-    Check a dataflow reference and return its id.
-
-    Args:
-        flow (str): ``BBEX3``, ``BBK,BBEX3`` or ``BBK,BBEX3,1.0``.
-
-    Returns:
-        str: The dataflow id (``BBEX3``), as given (the service ignores
-        case).
-
-    Raises:
-        ValueError: If it is not a dataflow reference, or names another
-            agency.
-    """
-    ref = sdmx.parse_flow(flow, default_agency=AGENCY, example="BBEX3")
-    if ref.agency != AGENCY:
-        msg = f"The Bundesbank's dataflows belong to the agency {AGENCY}, not {ref.agency}."
-        raise ValueError(msg)
-    return ref.id
-
-
-# --------------------------------------------------------------------------- #
-# Answers
-# --------------------------------------------------------------------------- #
-def _comma_csv(text: str) -> str:
-    """
-    Normalise the service's SDMX-CSV 1.0 for :func:`wrapkit.sdmx.typed_frame`.
-
-    The service starts the body with a byte-order mark, separates fields with
-    ``;`` when it answers in German (``,`` in English) and puts a blank line
-    after each series. The answer is re-written with commas, without the
-    mark and the blank lines; quoted fields are kept whole.
-
-    Args:
-        text (str): The CSV body.
-
-    Returns:
-        str: Comma-separated CSV (empty when there are no rows).
-    """
-    body = text.lstrip("﻿")
-    head = body.split("\n", 1)[0]
-    sep = ";" if head.count(";") > head.count(",") else ","
-    rows = [
-        row
-        for row in csv.reader(io.StringIO(body), delimiter=sep)
-        if any(cell.strip() for cell in row)
-    ]
-    if not rows:
-        return ""
-    out = io.StringIO()
-    csv.writer(out, lineterminator="\n").writerows(rows)
-    return out.getvalue()
-
-
-def _long(text: str) -> pd.DataFrame:
-    """
-    Build the typed long frame from a data answer.
-
-    Args:
-        text (str): The SDMX-CSV body.
-
-    Returns:
-        pd.DataFrame: One row per series and observation (empty, without
-        columns, when there are none), sorted by key then date.
-    """
-    frame, _ = sdmx.typed_frame(_comma_csv(text), source=_SOURCE, error=BundesbankError)
-    return frame
-
-
-def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
-    """
-    Reshape a long frame to the tidy shape.
-
-    The unit is the ``BBK_UNIT`` attribute with ``BBK_UNIT_MULT`` (a power of
-    ten) folded in: ``EUR millions``.
-
-    Args:
-        frame (pd.DataFrame): The typed long frame.
-
-    Returns:
-        pd.DataFrame: ``date``, the key's dimensions, ``value`` and ``unit``.
-    """
-    # wrapkit.sdmx.to_tidy reads the multiplier from a column named unit_mult.
-    renamed = (
-        frame.rename(columns={_UNIT_MULT: "unit_mult"})
-        if "unit_mult" not in frame.columns
-        else frame
-    )
-    return sdmx.to_tidy(renamed, unit=_UNIT, dims=sdmx.dimension_columns(frame))
-
-
-def _main_columns(frame: pd.DataFrame) -> list[str]:
-    """
-    Pick the columns the CLI prints for a long frame.
-
-    Args:
-        frame (pd.DataFrame): A long frame.
-
-    Returns:
-        list[str]: Key, period, value, status, unit and multiplier, when
-        present.
-    """
-    return [c for c in _MAIN_COLUMNS if c in frame.columns]
 
 
 def _error_text(resp: requests.Response) -> str:
@@ -467,6 +236,28 @@ def _language(lang: str) -> str:
         msg = f"lang must be 'en' or 'de', got {lang!r}."
         raise ValueError(msg)
     return code
+
+
+def _count(value: int | None, name: str) -> str | None:
+    """
+    Check an observation count.
+
+    Args:
+        value (int | None): The count.
+        name (str): The argument name.
+
+    Returns:
+        str | None: The count as text, or ``None``.
+
+    Raises:
+        ValueError: If the count is not a positive whole number.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < 1:
+        msg = f"{name} must be a positive whole number, got {value!r}."
+        raise ValueError(msg)
+    return str(int(value))
 
 
 # --------------------------------------------------------------------------- #
@@ -1282,593 +1073,3 @@ class Bundesbank:
             _log.info("Created %s with %d rows", path, len(fresh))
             return fresh
         return _apply_update(path, fresh, tidy=tidy)
-
-
-def _shaped(
-    frame: pd.DataFrame, *, wide: bool, tidy: bool, polars: bool
-) -> pd.DataFrame | pl.DataFrame:
-    """
-    Reshape a long frame as asked.
-
-    Args:
-        frame (pd.DataFrame): The typed long frame.
-        wide (bool): One column per series key.
-        tidy (bool): The tidy long shape.
-        polars (bool): Convert to polars.
-
-    Returns:
-        pd.DataFrame | pl.DataFrame: The result.
-    """
-    if tidy:
-        frame = _to_tidy(frame)
-    elif wide:
-        frame = sdmx.to_wide(frame)
-    return _to_polars(frame, _DIST) if polars else frame
-
-
-def _attr(row: pd.Series, *names: str) -> object:
-    """
-    Return the first present attribute of a long frame's row.
-
-    Args:
-        row (pd.Series): A row.
-        *names (str): Attribute columns, in order of preference.
-
-    Returns:
-        object: The text, or ``None`` when none is present.
-    """
-    for name in names:
-        if name in row.index and (text := sdmx.cell_text(row[name])):
-            return text
-    return None
-
-
-def _find_component(spec: sdmx.Structure, name: str) -> sdmx.Component:
-    """
-    Find a dimension or attribute by id, ignoring case.
-
-    Args:
-        spec (sdmx.Structure): The structure.
-        name (str): The id.
-
-    Returns:
-        sdmx.Component: The component.
-
-    Raises:
-        ValueError: If there is none.
-    """
-    wanted = name.strip().upper()
-    found = {c.id.upper(): c for c in (*spec.attributes, *spec.dimensions)}.get(wanted)
-    if found is None:
-        dims = ", ".join(d.id for d in spec.dimensions)
-        msg = f"{spec.flow.id} has no dimension {name!r}; its dimensions are {dims}."
-        raise ValueError(msg)
-    return found
-
-
-def _check_codes(spec: sdmx.Structure, key: str) -> None:
-    """
-    Check every code of a key against its dimension's code list.
-
-    Args:
-        spec (sdmx.Structure): The structure.
-        key (str): The key, one part per dimension.
-
-    Raises:
-        ValueError: If a code is not in its dimension's code list (with a
-            hint when only its case differs).
-    """
-    for dim, part in zip(spec.dimensions, key.split("."), strict=True):
-        listing = spec.codelists.get(dim.codelist) if dim.codelist else None
-        if not listing:
-            continue
-        for code in filter(None, part.split("+")):
-            if code in listing:
-                continue
-            close = [c for c in listing if c.lower() == code.lower()]
-            hint = f" Did you mean {close[0]!r}?" if close else ""
-            msg = (
-                f"{code!r} is not a code of {spec.flow.id}'s {dim.id}.{hint} "
-                f"See codes({spec.flow.id!r}, {dim.id!r})."
-            )
-            raise ValueError(msg)
-
-
-def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
-    """
-    Return where a look-back re-fetch of a stored extract starts.
-
-    Each series' last stored date is found (by ``key`` in the long shape, by
-    the dimensions in the tidy one); the earliest of them, less ``days``, is
-    the start, so a series that lags the others is re-read too.
-
-    Args:
-        path (Path): The stored CSV (it exists and is not empty).
-        days (int): The look-back in days.
-        tidy (bool): Whether the extract is in the tidy shape.
-
-    Returns:
-        dt.date | None: The start, or ``None`` when no dates are stored.
-
-    Raises:
-        TypeError: If ``days`` is not a whole number.
-        ValueError: If ``days`` is negative.
-    """
-    if isinstance(days, bool) or not isinstance(days, numbers.Integral):
-        msg = f"lookback_days must be a whole number of days, got {days!r}."
-        raise TypeError(msg)
-    if days < 0:
-        msg = f"lookback_days must be zero or more, got {days!r}."
-        raise ValueError(msg)
-    stored = _checked(pd.read_csv(path, dtype=str), path, tidy=tidy)
-    series = (
-        [c for c in stored.columns if c not in {_DATE, *_TIDY_VALUES}]
-        if tidy
-        else [_KEY]
-    )
-    dates = pd.to_datetime(stored[_DATE], format="ISO8601")
-    last = dates.groupby([stored[c].fillna("") for c in series]).max().dropna()
-    if last.empty:
-        return None
-    return (last.min() - pd.Timedelta(days=days)).date()
-
-
-def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFrame:
-    """
-    Merge fetched rows into a stored CSV extract.
-
-    Args:
-        path (Path): The stored CSV (it exists and is not empty).
-        fresh (pd.DataFrame): The re-fetched observations.
-        tidy (bool): Whether the extract is in the tidy shape.
-
-    Returns:
-        pd.DataFrame: The rows added or revised.
-    """
-    if fresh.empty:
-        _log.info("%s is already up to date", path)
-        return fresh
-    keys, values = _key_value(fresh, tidy=tidy)
-    prior = _checked(read_existing(path, fresh, _numeric(values)), path, tidy=tidy)
-    delta = select_new(fresh, prior, keys, values)
-    if delta.empty:
-        _log.info("%s is already up to date", path)
-        return delta
-    combined = upsert(prior, fresh, keys)
-    write_frame(combined, path, "csv")
-    _log.info(
-        "Upserted %d new/revised rows into %s (%d rows total)",
-        len(delta), path, len(combined),
-    )  # fmt: skip
-    return delta
-
-
-def _count(value: int | None, name: str) -> str | None:
-    """
-    Check an observation count.
-
-    Args:
-        value (int | None): The count.
-        name (str): The argument name.
-
-    Returns:
-        str | None: The count as text, or ``None``.
-
-    Raises:
-        ValueError: If the count is not a positive whole number.
-    """
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < 1:
-        msg = f"{name} must be a positive whole number, got {value!r}."
-        raise ValueError(msg)
-    return str(int(value))
-
-
-def _no_wide(kwargs: Mapping[str, Any]) -> None:
-    """
-    Refuse the wide shape for incremental updates.
-
-    Args:
-        kwargs (Mapping[str, Any]): The :meth:`Bundesbank.data` arguments.
-
-    Raises:
-        ValueError: If ``wide`` is set.
-    """
-    if kwargs.get("wide"):
-        msg = "Incremental updates keep the long or tidy shape, not wide=True."
-        raise ValueError(msg)
-
-
-def _key_value(fresh: pd.DataFrame, *, tidy: bool) -> tuple[list[str], list[str]]:
-    """
-    Return the key and compared columns of an extract.
-
-    Args:
-        fresh (pd.DataFrame): A freshly fetched frame.
-        tidy (bool): Whether it is in the tidy shape.
-
-    Returns:
-        tuple[list[str], list[str]]: Key columns and value columns.
-    """
-    if tidy:
-        dims = [c for c in fresh.columns if c not in {_DATE, *_TIDY_VALUES}]
-        return [*dims, _DATE], list(_TIDY_VALUES)
-    dims = sdmx.dimension_columns(fresh)
-    fixed = {_KEY, _PERIOD, _DATE, *dims, *(f"{d}{_LABEL}" for d in dims)}
-    return [_KEY, _DATE], [c for c in fresh.columns if c not in fixed]
-
-
-def _numeric(values: Sequence[str]) -> list[str]:
-    """
-    Return the value columns to parse as numbers when reading a stored CSV.
-
-    Args:
-        values (Sequence[str]): The compared value columns.
-
-    Returns:
-        list[str]: ``obs_value`` or ``value``; attributes stay text.
-    """
-    return [c for c in values if c in {_VALUE, "value"}]
-
-
-def _checked(prior: pd.DataFrame, path: str | Path, *, tidy: bool) -> pd.DataFrame:
-    """
-    Check that a stored extract has the shape being updated.
-
-    Args:
-        prior (pd.DataFrame): The stored rows.
-        path (str | Path): Their file (or a description of them).
-        tidy (bool): Whether the update is in the tidy shape.
-
-    Returns:
-        pd.DataFrame: ``prior`` unchanged.
-
-    Raises:
-        ValueError: If the file is in the other shape.
-    """
-    column = "value" if tidy else _VALUE
-    if column not in prior.columns:
-        shape = "tidy" if tidy else "long"
-        msg = f"{path} has no {column!r} column; is it a {shape} extract?"
-        raise ValueError(msg)
-    return prior
-
-
-# --------------------------------------------------------------------------- #
-# Command line
-# --------------------------------------------------------------------------- #
-# Bare boolean flags pinned to True by main(), so ``--tidy`` works anywhere.
-_BOOL_FLAGS = ("tidy", "wide")
-
-# CLI arguments kept as typed: python-fire would read ``2024-06`` as a
-# subtraction, ``000`` as 0 and ``USD,JPY`` as a tuple.
-_RAW_TEXT_ARGS = (
-    "flow",
-    "key",
-    "series_id",
-    "dims",
-    "dimension",
-    "search",
-    "start",
-    "end",
-    "path",
-    "out",
-    "lang",
-)
-
-
-def _dims(value: str | None) -> dict[str, str] | None:
-    """
-    Parse the CLI's ``--dims`` argument.
-
-    Args:
-        value (str | None): ``BBK_STD_FREQ=D;BBK_STD_CURRENCY=USD+JPY``.
-
-    Returns:
-        dict[str, str] | None: Dimension id to its key part, or ``None``.
-
-    Raises:
-        ValueError: If a pair has no ``=``.
-    """
-    if value is None:
-        return None
-    pairs: dict[str, str] = {}
-    for part in str(value).split(";"):
-        if not part.strip():
-            continue
-        name, sep, codes = part.partition("=")
-        if not sep:
-            msg = f"--dims takes DIMENSION=CODE pairs separated by ';', got {part!r}."
-            raise ValueError(msg)
-        pairs[name.strip()] = codes.strip()
-    return pairs
-
-
-class _Cli:
-    """
-    Command-line facade over :class:`Bundesbank`, exposed through python-fire.
-
-    Each method becomes a subcommand. Tables are returned as text; with
-    ``--out`` the result is written instead (the suffix picks CSV, Excel,
-    Parquet or JSON) and a bare filename goes into ``outputs/``. A series is
-    chosen by its Bundesbank id (``series``), or by a dataflow and a key
-    string or ``--dims "BBK_STD_FREQ=D;BBK_STD_CURRENCY=USD"`` (``data``).
-
-    The constructor's parameters become global flags, accepted with any
-    command: ``--log-level``, ``--log-file`` and ``--lang``.
-    """
-
-    def __init__(
-        self, log_level: str = "WARNING", log_file: str | None = None, lang: str = "en"
-    ) -> None:
-        """
-        Set up CLI logging and a default :class:`Bundesbank` client.
-
-        Tests replace ``Bundesbank`` with a client fed by a fake service.
-
-        Args:
-            log_level (str): Console log threshold: ``DEBUG``, ``INFO``,
-                ``WARNING`` (default, quiet) or ``ERROR``. Log lines go to
-                stderr, so command output on stdout stays clean.
-            log_file (str | None): Append a full DEBUG log with timestamps to
-                this file. A bare filename is written into ``outputs/``.
-            lang (str): Language of the series titles and comments: ``en``
-                or ``de``.
-        """
-        configure_logging(
-            _log,
-            log_level,
-            resolve_out(log_file) if log_file else None,
-            flag=_CLI_HANDLER_FLAG,
-        )
-        self._bbk = Bundesbank(lang=lang)
-
-    @staticmethod
-    def _show(frame: pd.DataFrame, out: str | None, *, long: bool = False) -> str:
-        """
-        Render a frame as text, or write it to ``out``.
-
-        Args:
-            frame (pd.DataFrame): The result.
-            out (str | None): Destination; the suffix picks the format.
-            long (bool): A long frame: print only its main columns.
-
-        Returns:
-            str: The table, or a status line naming the file written.
-        """
-        if out:
-            written = write_frame(frame, resolve_out(out))
-            _log.info("Wrote %d rows to %s", len(frame), written)
-            return f"Wrote {len(frame):,} rows -> {written}"
-        if frame.empty:
-            return "No observations."
-        if long:
-            frame = frame[_main_columns(frame)]
-        return frame.to_string(index=False)
-
-    def dataflows(self, search: str | None = None, out: str | None = None) -> str:
-        """
-        List the Bundesbank's dataflows.
-
-        Args:
-            search (str | None): Text to look for in the id, name or structure.
-            out (str | None): Write here instead of printing.
-
-        Returns:
-            str: The listing, or a status line when ``out`` is used.
-        """
-        return self._show(self._bbk.dataflows(search), out)
-
-    def dimensions(self, flow: str) -> str:
-        """
-        Describe a dataflow's key dimensions.
-
-        Args:
-            flow (str): The dataflow.
-
-        Returns:
-            str: The table rendered as text.
-        """
-        return self._bbk.dimensions(flow).to_string(index=False)
-
-    def codes(
-        self,
-        flow: str,
-        dimension: str,
-        search: str | None = None,
-        out: str | None = None,
-    ) -> str:
-        """
-        List the codes of a dimension or coded attribute.
-
-        Args:
-            flow (str): The dataflow.
-            dimension (str): The dimension or attribute id.
-            search (str | None): Text to look for in the code or name.
-            out (str | None): Write here instead of printing.
-
-        Returns:
-            str: The listing, or a status line when ``out`` is used.
-        """
-        return self._show(self._bbk.codes(flow, dimension, search), out)
-
-    def build_key(self, flow: str, dims: str | None = None) -> str:
-        """
-        Build a series key from dimension values.
-
-        Args:
-            flow (str): The dataflow.
-            dims (str | None): ``DIMENSION=CODE`` pairs separated by ``;``.
-
-        Returns:
-            str: The key.
-        """
-        return self._bbk.build_key(flow, _dims(dims))
-
-    def availability(
-        self,
-        flow: str,
-        key: str | None = None,
-        dims: str | None = None,
-        out: str | None = None,
-    ) -> str:
-        """
-        List the series a key matches, with their first and last periods.
-
-        Args:
-            flow (str): The dataflow.
-            key (str | None): The key string; or use ``--dims``.
-            dims (str | None): ``DIMENSION=CODE`` pairs separated by ``;``.
-            out (str | None): Write here instead of printing.
-
-        Returns:
-            str: The listing, or a status line when ``out`` is used.
-        """
-        frame = self._bbk.availability(flow, _dims(dims) if dims else key)
-        return self._show(frame, out)
-
-    def data(
-        self,
-        flow: str,
-        key: str | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        dims: str | None = None,
-        first_n: int | None = None,
-        last_n: int | None = None,
-        out: str | None = None,
-        *,
-        tidy: bool = False,
-        wide: bool = False,
-    ) -> str:
-        """
-        Fetch data of a dataflow and print them or write them to ``out``.
-
-        Args:
-            flow (str): The dataflow.
-            key (str | None): The key string; or use ``--dims``.
-            start (str | None): Inclusive first period.
-            end (str | None): Inclusive last period.
-            dims (str | None): ``DIMENSION=CODE`` pairs separated by ``;``.
-            first_n (int | None): Observations per series from the first.
-            last_n (int | None): Observations per series from the latest.
-            out (str | None): Write here instead of printing.
-            tidy (bool): Return the tidy long shape.
-            wide (bool): Return one column per series.
-
-        Returns:
-            str: The rendered table (main columns of the long shape), or a
-            status line when ``out`` is used.
-        """
-        frame = self._bbk.data(
-            flow, _dims(dims) if dims else key, as_text(start), as_text(end),
-            first_n=first_n, last_n=last_n, wide=wide, tidy=tidy,
-        )  # fmt: skip
-        return self._show(frame, out, long=not (tidy or wide))
-
-    def series(
-        self,
-        series_id: str,
-        start: str | None = None,
-        end: str | None = None,
-        first_n: int | None = None,
-        last_n: int | None = None,
-        out: str | None = None,
-        *,
-        tidy: bool = False,
-        wide: bool = False,
-    ) -> str:
-        """
-        Fetch series by their Bundesbank ids and print or write them.
-
-        Args:
-            series_id (str): One id (``BBEX3.D.USD.EUR.BB.AC.000``) or several
-                separated by commas.
-            start (str | None): Inclusive first period.
-            end (str | None): Inclusive last period.
-            first_n (int | None): Observations per series from the first.
-            last_n (int | None): Observations per series from the latest.
-            out (str | None): Write here instead of printing.
-            tidy (bool): Return the tidy long shape.
-            wide (bool): Return one column per series.
-
-        Returns:
-            str: The rendered table, or a status line when ``out`` is used.
-        """
-        ids = [s for s in str(series_id).split(",") if s.strip()]
-        frame = self._bbk.series(
-            ids, as_text(start), as_text(end), first_n=first_n, last_n=last_n,
-            wide=wide, tidy=tidy,
-        )  # fmt: skip
-        return self._show(frame, out, long=not (tidy or wide))
-
-    def update_csv(
-        self,
-        path: str,
-        flow: str,
-        key: str | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        dims: str | None = None,
-        lookback_days: int = _LOOKBACK_DAYS,
-        *,
-        tidy: bool = False,
-    ) -> str:
-        """
-        Incrementally update a CSV and report the row count.
-
-        Args:
-            path (str): CSV to create or update; a bare name goes to ``outputs/``.
-            flow (str): The dataflow.
-            key (str | None): The key string; or use ``--dims``.
-            start (str | None): Inclusive first period.
-            end (str | None): Inclusive last period.
-            dims (str | None): ``DIMENSION=CODE`` pairs separated by ``;``.
-            lookback_days (int): Days re-fetched before the earliest of the
-                series' last stored dates.
-            tidy (bool): Keep the CSV in the tidy long shape.
-
-        Returns:
-            str: A status line with the number of rows added or revised.
-        """
-        target = resolve_out(path)
-        changed = self._bbk.update_csv(
-            target, flow, _dims(dims) if dims else key, start=as_text(start),
-            end=as_text(end), lookback_days=lookback_days, tidy=tidy,
-        )  # fmt: skip
-        return f"Wrote {len(changed):,} new/revised rows -> {target}"
-
-
-# Fire stores parse functions on the methods themselves; registering them here
-# means fire.Fire(_Cli, ...) behaves the same in tests as through main().
-set_parse_fns(_Cli, dict.fromkeys(_RAW_TEXT_ARGS, str))
-
-
-def main(argv: list[str] | None = None) -> None:
-    """
-    Run the Fire-generated command-line interface.
-
-    An expected error (bad key, period or argument type, unknown dimension,
-    missing output folder, HTTP failure, bot challenge) prints a concise
-    ``Error: ...`` message on stderr and exits with code 1 (a
-    :class:`SystemExit`); the traceback goes to the log. The command's
-    output is printed by Fire; nothing is returned.
-
-    Args:
-        argv (list[str] | None): Arguments; ``sys.argv`` when ``None``.
-    """
-    run(
-        _Cli,
-        name="bundesbank",
-        logger=_log,
-        expected=(
-            ValueError,
-            TypeError,
-            RuntimeError,
-            OSError,
-            requests.RequestException,
-        ),
-        argv=argv,
-        bool_flags=_BOOL_FLAGS,
-    )
