@@ -1,10 +1,14 @@
 # Dependabot opens monthly grouped PRs for the uv dependencies and for the
 # GitHub Actions used in the workflows. Security updates arrive as soon as an
-# advisory is published, independent of this schedule.
+# advisory is published, independent of this schedule. Version updates wait
+# seven days after a release (`cooldown`), so a broken or compromised release
+# is likely to be yanked before it is proposed.
 version: 2
 updates:
   - package-ecosystem: uv
     directory: /
+    cooldown:
+      default-days: 7
     schedule:
       interval: monthly
     groups:
@@ -12,6 +16,8 @@ updates:
         patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
+    cooldown:
+      default-days: 7
     schedule:
       interval: monthly
     groups:

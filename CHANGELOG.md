@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Every pre-commit hook is pinned to a commit SHA, and new hooks check
+  `pyproject.toml` (validate-pyproject), keep `uv.lock` in step (uv-lock) and
+  check the workflows (zizmor, actionlint, check-github-workflows). An
+  `.editorconfig` and a pull request template were added. `CLAUDE.md` now
+  only points to `AGENTS.md`, which gained guidance on writing for readers
+  and on code review.
 - Code moved to the standard wrapper layout: `core.py` was split into
   `cli.py` (the Fire CLI, `main()` and the `cli()` entry point, moved from
   `__main__.py`), `client.py` (the `Bundesbank` client and the HTTP choke
@@ -18,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   frame helpers) and `incremental.py` (the look-back update); the tests were
   split to match. The console script now targets `bundesbank.cli:cli`.
   Public imports from `bundesbank` are unchanged.
+
+### Security
+
+- The workflows check out the repository without keeping the GitHub token in
+  the Git configuration (`persist-credentials: false`), and Dependabot waits
+  seven days after a release before proposing it.
 
 ## [0.1.0] - 2026-12-11
 

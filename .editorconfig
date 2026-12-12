@@ -1,0 +1,25 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{py,pyi,toml}]
+indent_size = 4
+
+[*.md]
+trim_trailing_whitespace = false
+
+# The fixtures reproduce the service's bytes: SDMX-CSV with a BOM and CRLF blank
+# lines, and XML and JSON answers without a final newline.
+[tests/fixtures/**]
+charset = unset
+end_of_line = unset
+indent_style = unset
+indent_size = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
