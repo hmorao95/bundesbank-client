@@ -63,6 +63,10 @@ uv run bundesbank --help
 
 No API key is needed, and the test suite needs no network.
 
+The Bundesbank publishes no request limit; the client keeps to 30 a minute.
+Keep live exploration to a handful of requests. Never try to get past a bot
+challenge: the client raises `BotChallengeError`, and it should stay that way.
+
 ## Quality gate (must pass before every commit)
 
 CI runs exactly these; run them locally first:
@@ -86,6 +90,14 @@ uv lock --check
 
 `uv run pytest -m live` runs one smoke test against the real API (two
 requests, two seconds apart); CI does not.
+
+`uvx pre-commit run --all-files` runs the hooks in `.pre-commit-config.yaml`
+(install them once with `uvx pre-commit install`). Besides ruff, codespell,
+mypy, ty and the whitespace checks, they validate `pyproject.toml`
+(validate-pyproject), keep `uv.lock` in step with it (uv-lock), and check the
+workflows with zizmor, actionlint and check-github-workflows. Every hook is
+pinned to a commit SHA; the ruff and codespell hooks match the versions in
+`uv.lock`.
 
 Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
 wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
@@ -211,6 +223,36 @@ has `lang=en`; `detail` is present only when there is a precise reason.
   the Bundesbank's is `bbk_unit_mult` (`_to_tidy` renames it).
 - A day-bound helper (period start and period end as ISO days) for services
   that refuse coarse bounds.
+
+## Writing for human readers
+
+Code comments, docstrings, docs, changelog entries, commit messages and PR
+descriptions are read later by people who were not in the session that wrote
+them. Write for those readers.
+
+- Base public text on the final code and on facts you have checked. Describe
+  the behaviour a user sees, or the problem being fixed, before the
+  implementation, and use the real names of functions, files and parameters.
+- Leave out abandoned approaches, intermediate edits, tool use, the local
+  commands you ran, branch or draft status and the history of the session,
+  unless the reader needs them to understand the change.
+- A PR description says what changed and why. Do not list the checks CI
+  already runs; do mention what CI cannot show, such as a run against the live
+  service or a decision about the data terms.
+- Keep existing comments that are still useful; change them only when the
+  change makes them wrong.
+- Before finishing, reread every text you changed as someone who has none of
+  the session's context.
+
+## Code review
+
+- Be thorough: report bugs, regressions, weak or missing tests, unclear code,
+  needless complexity and departures from this guide.
+- Number the findings and order them by severity. Give the file and line for
+  each, and mark it blocking or non-blocking.
+- Review the change, not the codebase: do not report unrelated issues that
+  were there before it. Do not hold human authors to rules meant only for
+  agent sessions.
 
 ## Tests
 
