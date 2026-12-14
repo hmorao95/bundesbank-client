@@ -36,7 +36,7 @@ Layout:
   service and session; `conftest.py` the shared fixtures.
   `tests/fixtures/` holds synthetic answers in the service's layout (see its
   `NOTICE.md` for why none are real).
-- `docs/`: Sphinx site (the Docs workflow builds it and uploads the HTML).
+- `docs/`: Sphinx site (the Docs workflow builds and publishes it to Pages).
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
