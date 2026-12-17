@@ -21,8 +21,9 @@ Layout:
   - `__main__.py`: only enables `python -m bundesbank` (runs `cli.cli`).
   - `cli.py`: the Fire CLI (`_Cli`, `main()`) and the console-script entry
     point `cli()`.
-  - `client.py`: the `Bundesbank` client, the only module that makes HTTP
-    requests (`_request`, error handling, `BASE_URL`, `RATE_LIMIT`).
+  - `client.py`: the `Bundesbank` client (a subclass of wrapkit's
+    `BaseClient`), the only module that makes HTTP requests (`_request`,
+    error handling, `BASE_URL`, `RATE_LIMIT`).
   - `exceptions.py`: `BundesbankError`, `BotChallengeError` and wrapkit's
     `RateLimitError`.
   - `keys.py`: `AGENCY`, `KeySpec`, `split_series_id`, dataflow references
@@ -40,13 +41,23 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-a PyPI dependency (`wrapkit>=0.7,<0.8`): the package logger and CLI log
-handlers; retries, the throttle and the User-Agent; the tidy frame and
+a PyPI dependency (`wrapkit>=0.7,<0.8`): the client base class
+(`wrapkit.client.BaseClient`: the session, `close` and `with`, the
+User-Agent, the base URL, the timeout, the throttle and the retries); the
+package logger and CLI log handlers; the tidy frame and
 polars conversion; the incremental helpers; the file writer, the Fire
 helpers and the `run()` runner; and **all SDMX parsing** (`wrapkit.sdmx`:
 dataflow references and keys, period labels, the SDMX-ML dataflow and
 structure parsers, the SDMX-CSV reader and the wide and tidy reshapes). Fix
 shared bugs there, release it to PyPI, then bump the requirement here.
+
+`Bundesbank` declares its settings as `BaseClient` class attributes
+(`RATE_LIMIT`, the throttle key, the 5xx-only `RetryPolicy`, the logger,
+`BundesbankError`; `force_user_agent` stays off, so a caller's session keeps
+a User-Agent of its own) and overrides two documented hooks: `_check`
+(bot challenges and HTTP errors, leaving a 404 to `_request`) and
+`_repr_fields` (`repr` shows the timeout and the language). It exposes no
+`cache_dir`, so wrapkit's cache stays off.
 
 What stays here: the request choke point and error handling (`client.py`),
 the Bundesbank's CSV quirk (`sdmx_data._comma_csv`), day bounds
@@ -201,8 +212,9 @@ has `lang=en`; `detail` is present only when there is a precise reason.
 - **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff
   `EM`). Service errors are `BundesbankError` (a `RuntimeError`).
 - **HTTP**: every request goes through the single `Bundesbank._request`
-  choke point. It handles the throttle, retries, decoding, "no match"
-  (`missing_ok`), ZIP answers, bot challenges and error messages. Tests mock
+  choke point, which sends it with `BaseClient._send` (the throttle, the
+  retries and `_check`: bot challenges and error messages) and handles
+  "no match" (`missing_ok`), ZIP answers and decoding. Tests mock
   that method (or put a fake session underneath); never hit the network in
   the default test run.
 - **SDMX**: use `wrapkit.sdmx`; do not copy its parsing in. A gap goes into
@@ -261,8 +273,10 @@ them. Write for those readers.
   match"; it ignores the bounds, so assert on the parameters sent) by
   monkeypatching `Bundesbank._request` (the `service` and `client` fixtures
   in `tests/conftest.py`), or pass a `FakeSession` to test `_request` itself.
-- `tests/conftest.py` records wrapkit's sleeps and clears the shared throttle
-  state, so the spacing costs nothing in tests.
+- `tests/conftest.py` loads `wrapkit.testing` (`pytest_plugins`); its
+  autouse `sleeps` fixture records wrapkit's sleeps (`wrapkit_sleeps`) and
+  clears the shared throttle state (`wrapkit_fresh_throttles`), so the
+  spacing costs nothing in tests.
 - New fixtures: synthetic, in the service's layout, listed in
   `tests/fixtures/NOTICE.md`.
 - CLI tests drive fire directly: `fire.Fire(cli._Cli, command=[...])`.

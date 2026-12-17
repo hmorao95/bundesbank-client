@@ -57,24 +57,19 @@ import json  # Reads the service's error documents.
 import numbers  # Accepts numpy integers where ints are.
 from collections.abc import Mapping  # Keys and code lists.
 from pathlib import Path  # Cross-platform paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 
 import pandas as pd  # The tabular data type returned throughout.
-import requests  # HTTP client for the Bundesbank web service.
 
-# Shared plumbing of the wrappers (logging, retries, frames, SDMX).
+# Shared plumbing of the wrappers (the client base, logging, retries, frames,
+# SDMX).
 from wrapkit import sdmx
+from wrapkit.client import BaseClient
 from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import (
-    RateLimit,
-    RetryPolicy,
-    Throttle,
-    get_with_retries,
-    user_agent,
-)
+from wrapkit.http import RateLimit, RetryPolicy
 from wrapkit.incremental import read_existing, select_new
 from wrapkit.io import write_frame
-from wrapkit.log import loggable, package_logger
+from wrapkit.log import package_logger
 
 from bundesbank.exceptions import BotChallengeError, BundesbankError
 from bundesbank.incremental import (
@@ -115,6 +110,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     import polars as pl
+    import requests
     from wrapkit.io import FrameFormat
 
     from bundesbank.keys import KeySpec
@@ -145,10 +141,9 @@ RATE_LIMIT = RateLimit(
 # Throttle key: every client in the process shares one request budget.
 _THROTTLE_KEY = "api.statistiken.bundesbank.de"
 
-# Browser-like User-Agent naming this project.
-_USER_AGENT = user_agent(
-    "bundesbank-client", "0.1", "https://github.com/hmorao95/bundesbank-client"
-)
+# Retries: 5xx answers and dropped connections, with exponential back-off. A
+# 429 is not retried. The constructor's ``max_retries`` sets the count.
+_RETRY_POLICY = RetryPolicy(statuses=frozenset({500, 502, 503, 504}))
 
 # The SDMX-CSV 1.0 answer of a data query (with ";" between fields in German,
 # "," in English).
@@ -193,6 +188,27 @@ def _error_text(resp: requests.Response) -> str:
         if detail:
             return str(detail).strip()[:300]
     return text[:300] or resp.reason or "no details"
+
+
+def _error_message(resp: requests.Response, path: str) -> str:
+    """
+    Build the message of an HTTP error answer.
+
+    Args:
+        resp (requests.Response): The failed answer.
+        path (str): The path requested.
+
+    Returns:
+        str: ``Bundesbank API error (HTTP <status>) for <path>: <detail>``, with
+        a hint for a 413 (too much data).
+    """
+    msg = f"Bundesbank API error (HTTP {resp.status_code}) for {path}: {_error_text(resp)}"
+    if resp.status_code == 413:  # ruff: ignore[magic-value-comparison] - HTTP 413
+        msg += (
+            ". The query asks for too much data; the service prepares it "
+            "in the background, so ask again later or narrow the key."
+        )
+    return msg
 
 
 def _is_challenge(resp: requests.Response) -> bool:
@@ -263,7 +279,7 @@ def _count(value: int | None, name: str) -> str | None:
 # --------------------------------------------------------------------------- #
 # Client
 # --------------------------------------------------------------------------- #
-class Bundesbank:
+class Bundesbank(BaseClient):
     """
     Client for the Deutsche Bundesbank's SDMX web service.
 
@@ -274,6 +290,10 @@ class Bundesbank:
 
     The Bundesbank publishes no request limit; the client keeps to
     :data:`RATE_LIMIT`, one request every two seconds.
+
+    The session (closed by :meth:`close` or a ``with`` block when the client
+    created it), the User-Agent, the timeout, the throttle and the retries
+    come from :class:`wrapkit.client.BaseClient`.
 
     Args:
         timeout (float): Per-request timeout in seconds.
@@ -287,6 +307,18 @@ class Bundesbank:
             comments): ``en`` (default) or ``de``.
         session (requests.Session | None): Optional pre-configured session.
     """
+
+    distribution = "bundesbank-client"
+    project_url = "https://github.com/hmorao95/bundesbank-client"
+    default_base_url = BASE_URL
+    default_timeout = 120.0
+    rate_limit = RATE_LIMIT
+    throttle_key = _THROTTLE_KEY
+    retry_policy = _RETRY_POLICY
+    logger = _log
+    error_class = BundesbankError
+    # A caller's session keeps a User-Agent of its own (force_user_agent
+    # stays False); the client's is sent otherwise.
 
     def __init__(
         self,
@@ -308,35 +340,60 @@ class Bundesbank:
             lang (str): ``en`` or ``de``.
             session (requests.Session | None): Optional pre-built HTTP session.
         """
-        self.timeout = timeout
         self.lang = _language(lang)
-        self._policy = RetryPolicy(
-            max_retries=max_retries, statuses=frozenset({500, 502, 503, 504})
-        )
-        if session is None:
-            session = requests.Session()
-            session.headers["User-Agent"] = _USER_AGENT
-        self.session = session
-        self._throttle = Throttle(
-            requests_per_second, _log, limit=RATE_LIMIT, key=_THROTTLE_KEY
+        super().__init__(
+            timeout=timeout,
+            requests_per_second=requests_per_second,
+            max_retries=max_retries,
+            session=session,
         )
         # Per-client, in-memory memos of the dataflow list and structure
         # messages (reference metadata); nothing is written to disk.
         self._flows: pd.DataFrame | None = None
         self._structures: dict[str, sdmx.Structure] = {}
 
-    def __repr__(self) -> str:
+    @override
+    def _repr_fields(self) -> dict[str, object]:
         """
-        Describe the client.
+        Show the timeout and the language in ``repr``.
 
         Returns:
-            str: ``Bundesbank(timeout=..., lang=...)``.
+            dict[str, object]: ``timeout`` and ``lang``, so ``repr`` reads
+            ``Bundesbank(timeout=..., lang=...)``.
         """
-        return f"Bundesbank(timeout={self.timeout!r}, lang={self.lang!r})"
+        return {**super()._repr_fields(), "lang": self.lang}
 
     # ------------------------------------------------------------------ #
     # HTTP
     # ------------------------------------------------------------------ #
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """
+        Raise for a bot challenge or an HTTP error, except a 404.
+
+        A 404 means that nothing matched; :meth:`_request` decides whether
+        that is an error.
+
+        Args:
+            resp (requests.Response): The answer.
+            label (str): The path requested.
+
+        Raises:
+            BotChallengeError: If the answer is a bot challenge.
+            BundesbankError: If the service answers with an HTTP error other
+                than 404.
+        """
+        if _is_challenge(resp):
+            msg = (
+                f"The Bundesbank answered {label} with a bot challenge (HTTP "
+                f"{resp.status_code}). This client does not try to pass it; "
+                "try later, or download the data from "
+                "https://www.bundesbank.de/en/statistics/time-series-databases."
+            )
+            raise BotChallengeError(msg)
+        if resp.status_code >= 400 and resp.status_code != 404:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
+            raise BundesbankError(_error_message(resp, label))
+
     def _request(
         self,
         path: str,
@@ -363,43 +420,22 @@ class Bundesbank:
             str: The body.
 
         Raises:
-            BotChallengeError: If the answer is a bot challenge.
             BundesbankError: If the service answers with an HTTP error or a
-                ZIP archive.
+                ZIP archive (a bot challenge raises
+                :class:`BotChallengeError`, from :meth:`_check`).
         """
-        url = f"{BASE_URL}/{path}"
-        _log.debug("GET %s %s", path, loggable(params, ()))
-        resp = get_with_retries(
-            self.session,
-            url,
-            policy=self._policy,
-            throttle=self._throttle,
-            logger=_log,
-            label=path,
+        resp = self._send(
+            "GET",
+            path,
             params=list(params),
             headers={"Accept": accept} if accept else None,
-            timeout=self.timeout,
+            label=path,
         )
-        if _is_challenge(resp):
-            msg = (
-                f"The Bundesbank answered {path} with a bot challenge (HTTP "
-                f"{resp.status_code}). This client does not try to pass it; "
-                "try later, or download the data from "
-                "https://www.bundesbank.de/en/statistics/time-series-databases."
-            )
-            raise BotChallengeError(msg)
-        if resp.status_code >= 400:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
-            detail = _error_text(resp)
-            if missing_ok and resp.status_code == 404:  # ruff: ignore[magic-value-comparison] - HTTP 404
-                _log.debug("No match for %s: %s", path, detail)
+        if resp.status_code == 404:  # ruff: ignore[magic-value-comparison] - HTTP 404
+            if missing_ok:
+                _log.debug("No match for %s: %s", path, _error_text(resp))
                 return ""
-            msg = f"Bundesbank API error (HTTP {resp.status_code}) for {path}: {detail}"
-            if resp.status_code == 413:  # ruff: ignore[magic-value-comparison] - HTTP 413
-                msg += (
-                    ". The query asks for too much data; the service prepares it "
-                    "in the background, so ask again later or narrow the key."
-                )
-            raise BundesbankError(msg)
+            raise BundesbankError(_error_message(resp, path))
         if resp.content[:4] == _ZIP_MAGIC:
             msg = (
                 f"The Bundesbank answered {path} with a ZIP archive, which it "

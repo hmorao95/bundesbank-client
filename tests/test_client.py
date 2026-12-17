@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 import polars as pl
@@ -44,15 +44,56 @@ def test_request_sends_accept_and_decodes() -> None:
     assert bbk._request("data/X/all", [("lang", "en")], accept="text/csv") == "ok"
     url, kwargs = session.calls[0]
     assert url == f"{client_module.BASE_URL}/data/X/all"
-    assert kwargs["headers"] == {"Accept": "text/csv"}
+    assert kwargs["headers"] == {"User-Agent": bbk.user_agent, "Accept": "text/csv"}
     assert kwargs["params"] == [("lang", "en")]
+    assert kwargs["timeout"] == pytest.approx(120.0)
 
 
 def test_request_without_accept_header() -> None:
     """Check request without accept header."""
     bbk, session = session_client(FakeResponse(200, "<x/>"))
     bbk._request("metadata/dataflow/BBK")
-    assert session.calls[0][1]["headers"] is None
+    assert session.calls[0][1]["headers"] == {"User-Agent": bbk.user_agent}
+
+
+def test_caller_session_keeps_its_user_agent() -> None:
+    """A caller's session with a User-Agent of its own keeps it."""
+    assert not Bundesbank.force_user_agent
+    bbk, session = session_client(FakeResponse(200, "ok"))
+    session.headers["User-Agent"] = "someone-else/1.0"
+    bbk._request("x", accept="text/csv")
+    assert session.calls[0][1]["headers"] == {"Accept": "text/csv"}
+
+
+def test_user_agent_names_the_package() -> None:
+    """The client's User-Agent names the distribution and the project."""
+    assert Bundesbank().user_agent.startswith(
+        "Mozilla/5.0 (compatible; bundesbank-client/"
+    )
+    assert "+https://github.com/hmorao95/bundesbank-client)" in Bundesbank().user_agent
+
+
+def test_session_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The client closes a session it created, never one passed in."""
+    closed: list[str] = []
+    bbk, session = session_client()
+    monkeypatch.setattr(
+        session, "close", lambda: closed.append("caller's"), raising=False
+    )
+    assert cast("object", bbk.session) is session
+    with bbk:
+        pass
+    with Bundesbank() as own:
+        monkeypatch.setattr(own.session, "close", lambda: closed.append("own"))
+    assert closed == ["own"]
+
+
+def test_request_logged_without_key(caplog: pytest.LogCaptureFixture) -> None:
+    """The request line names the method, the path and the parameters."""
+    bbk, _ = session_client(FakeResponse(200, "ok"))
+    with caplog.at_level("DEBUG", logger="bundesbank"):
+        bbk._request("data/X/all", [("lang", "en")])
+    assert "GET data/X/all lang=en" in caplog.text
 
 
 def test_request_json_error_detail() -> None:
