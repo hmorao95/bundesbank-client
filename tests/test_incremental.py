@@ -1,22 +1,25 @@
-"""Tests for bundesbank.incremental, through the client and directly."""
+"""This module tests bundesbank.incremental, through the client and directly."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pathlib import Path
-from typing import cast
+from pathlib import Path  # For the temporary CSV paths
+from typing import cast  # For a deliberately bad look-back
 
-import pandas as pd
-import pytest
+import pandas as pd  # For reading back the CSV
+import pytest  # For raises checks
 
-from bundesbank import incremental
-from bundesbank.client import Bundesbank
-from fakes import MONTHLY, FakeService
+from bundesbank import incremental  # For the look-back helper
+from bundesbank.client import Bundesbank  # For the client fixture's type
+from fakes import (
+    MONTHLY,  # For the monthly key
+    FakeService,  # For the fake service
+)
 
 
 def test_update_csv_long(
     client: Bundesbank, service: FakeService, tmp_path: Path
 ) -> None:
-    """Check update csv long."""
+    """This function checks that update_csv creates a long CSV, then adds revisions with the look-back."""
     path = tmp_path / "fx.csv"
     first = client.update_csv(path, "BBEX3", MONTHLY)
     assert len(first) == 6
@@ -32,7 +35,7 @@ def test_update_csv_long(
 def test_update_csv_tidy_and_start(
     client: Bundesbank, service: FakeService, tmp_path: Path
 ) -> None:
-    """Check update csv tidy and start."""
+    """This function checks that a tidy update_csv honours an explicit start."""
     path = tmp_path / "fx.csv"
     client.update_csv(path, "BBEX3", MONTHLY, tidy=True)
     service.data[f"data/BBEX3/{MONTHLY}"] = "data_monthly_revised_en.csv"
@@ -45,7 +48,7 @@ def test_update_csv_tidy_and_start(
 
 
 def test_update_csv_nothing(client: Bundesbank, tmp_path: Path) -> None:
-    """Check update csv nothing."""
+    """This function checks that an update with no observations writes no file."""
     path = tmp_path / "none.csv"
     assert client.update_csv(path, "BBEX3", "Q.X.EUR.BB.AC.000").empty
     assert not path.exists()
@@ -54,7 +57,7 @@ def test_update_csv_nothing(client: Bundesbank, tmp_path: Path) -> None:
 def test_update_csv_refetch_empty(
     client: Bundesbank, service: FakeService, tmp_path: Path
 ) -> None:
-    """Check update csv refetch empty."""
+    """This function checks that an empty re-fetch returns no new rows."""
     path = tmp_path / "fx.csv"
     client.update_csv(path, "BBEX3", MONTHLY)
     del service.data[f"data/BBEX3/{MONTHLY}"]
@@ -62,7 +65,7 @@ def test_update_csv_refetch_empty(
 
 
 def test_update_csv_wrong_shape(client: Bundesbank, tmp_path: Path) -> None:
-    """Check update csv wrong shape."""
+    """This function checks that update_csv refuses a stored CSV of another shape."""
     path = tmp_path / "fx.csv"
     client.update_csv(path, "BBEX3", MONTHLY, tidy=True)
     with pytest.raises(ValueError, match="long extract"):
@@ -72,7 +75,7 @@ def test_update_csv_wrong_shape(client: Bundesbank, tmp_path: Path) -> None:
 
 
 def test_lookback_validation(tmp_path: Path) -> None:
-    """Check lookback validation."""
+    """This function checks that the look-back is validated and missing dates give no start."""
     path = tmp_path / "x.csv"
     path.write_text("key,date,obs_value\nA,,1\n", encoding="utf-8")
     assert incremental._lookback_start(path, 10, tidy=False) is None
@@ -83,7 +86,7 @@ def test_lookback_validation(tmp_path: Path) -> None:
 
 
 def test_new_observations(client: Bundesbank, service: FakeService) -> None:
-    """Check new observations."""
+    """This function checks that new_observations returns the new and revised rows of an extract."""
     prior = client.data("BBEX3", MONTHLY)
     service.data[f"data/BBEX3/{MONTHLY}"] = "data_monthly_revised_en.csv"
     new = client.new_observations(prior, "BBEX3", MONTHLY)
@@ -97,6 +100,6 @@ def test_new_observations(client: Bundesbank, service: FakeService) -> None:
 
 
 def test_new_observations_from_missing_file(client: Bundesbank, tmp_path: Path) -> None:
-    """Check new observations from missing file."""
+    """This function checks that a missing file makes every observation new."""
     new = client.new_observations(tmp_path / "none.csv", "BBEX3", MONTHLY, tidy=True)
     assert len(new) == 6

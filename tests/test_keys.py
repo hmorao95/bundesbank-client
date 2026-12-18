@@ -1,15 +1,15 @@
-"""Tests for bundesbank.keys."""
+"""This module tests bundesbank.keys."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pytest
+import pytest  # For raises checks
 
-import bundesbank
-from bundesbank import keys
+import bundesbank  # For the public splitter
+from bundesbank import keys  # For the dataflow-id helper
 
 
 def test_split_series_id() -> None:
-    """Check split series id."""
+    """This function checks that series ids split into dataflow and key, and bad ids are errors."""
     assert bundesbank.split_series_id(" BBEX3.D.USD.EUR.BB.AC.000 ") == (
         "BBEX3",
         "D.USD.EUR.BB.AC.000",
@@ -20,7 +20,7 @@ def test_split_series_id() -> None:
 
 
 def test_flow_id() -> None:
-    """Check flow id."""
+    """This function checks that dataflow references give their id and bad ones are errors."""
     assert keys._flow_id("BBK,BBEX3,1.0") == "BBEX3"
     with pytest.raises(ValueError, match="agency BBK"):
         keys._flow_id("ECB,EXR")

@@ -1,11 +1,11 @@
-"""Shared pytest fixtures."""
+"""This module provides shared pytest fixtures."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pytest
+import pytest  # For fixtures and monkeypatching
 
-from bundesbank.client import Bundesbank
-from fakes import FakeService
+from bundesbank.client import Bundesbank  # For patching the client's request
+from fakes import FakeService  # For the fake service
 
 # wrapkit's fixtures: a fresh throttle history and recorded sleeps.
 pytest_plugins = ["wrapkit.testing"]
@@ -14,7 +14,7 @@ pytest_plugins = ["wrapkit.testing"]
 @pytest.fixture(autouse=True)
 def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[float]:
     """
-    Record wrapkit's sleeps instead of sleeping, on a fresh request budget.
+    This function records wrapkit's sleeps instead of sleeping, on a fresh request budget.
 
     Every client shares one throttle state per key, so the state is cleared
     for each test; the throttle then spaces requests by recorded sleeps, and
@@ -33,7 +33,7 @@ def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[f
 
 @pytest.fixture
 def service(monkeypatch: pytest.MonkeyPatch) -> FakeService:
-    """Service."""
+    """This function returns a fake service that answers the client's requests from fixtures."""
     fake = FakeService()
     monkeypatch.setattr(
         Bundesbank,
@@ -45,5 +45,5 @@ def service(monkeypatch: pytest.MonkeyPatch) -> FakeService:
 
 @pytest.fixture
 def client(service: FakeService) -> Bundesbank:
-    """Client."""
+    """This function returns a client whose requests the fake service answers."""
     return Bundesbank()

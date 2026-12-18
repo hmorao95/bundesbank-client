@@ -1,5 +1,5 @@
 """
-The service's SDMX-CSV data answers and the frame shapes built from them.
+This module reads the service's SDMX-CSV data answers and builds the frame shapes from them.
 
 SDMX parsing (the SDMX-CSV reader, the wide and tidy reshapes) comes from
 :mod:`wrapkit.sdmx`. What is the Bundesbank's own stays here: its SDMX-CSV
@@ -8,21 +8,21 @@ and its unit attributes are ``BBK_UNIT`` and ``BBK_UNIT_MULT``
 (:func:`_to_tidy`).
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import csv  # Re-writes ";"-separated SDMX-CSV with commas.
-import io  # Reads and writes CSV text.
-from typing import TYPE_CHECKING
+import csv  # For re-writing ";"-separated SDMX-CSV
+import io  # For reading and writing CSV text
+from typing import TYPE_CHECKING  # For type-only imports
 
-from wrapkit import sdmx
-from wrapkit.frames import as_polars as _to_polars
+from wrapkit import sdmx  # For the column names and the typed frame
+from wrapkit.frames import as_polars as _to_polars  # For the polars conversion
 
-from bundesbank.exceptions import BundesbankError
+from bundesbank.exceptions import BundesbankError  # For the error on a bad answer
 
 if TYPE_CHECKING:
     # Imported only for type checking; used purely in annotations.
-    import pandas as pd
-    import polars as pl
+    import pandas as pd  # For the frame types in annotations
+    import polars as pl  # For the polars return type
 
 # Distribution name, for the polars install hint.
 _DIST = "bundesbank-client"
@@ -44,7 +44,7 @@ _UNIT_MULT = "bbk_unit_mult"
 
 def _comma_csv(text: str) -> str:
     """
-    Normalise the service's SDMX-CSV 1.0 for :func:`wrapkit.sdmx.typed_frame`.
+    This function normalises the service's SDMX-CSV 1.0 for :func:`wrapkit.sdmx.typed_frame`.
 
     The service starts the body with a byte-order mark, separates fields with
     ``;`` when it answers in German (``,`` in English) and puts a blank line
@@ -74,7 +74,7 @@ def _comma_csv(text: str) -> str:
 
 def _long(text: str) -> pd.DataFrame:
     """
-    Build the typed long frame from a data answer.
+    This function builds the typed long frame from a data answer.
 
     Args:
         text (str): The SDMX-CSV body.
@@ -89,7 +89,7 @@ def _long(text: str) -> pd.DataFrame:
 
 def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     """
-    Reshape a long frame to the tidy shape.
+    This function reshapes a long frame to the tidy shape.
 
     The unit is the ``BBK_UNIT`` attribute with ``BBK_UNIT_MULT`` (a power of
     ten) folded in: ``EUR millions``.
@@ -113,7 +113,7 @@ def _shaped(
     frame: pd.DataFrame, *, wide: bool, tidy: bool, polars: bool
 ) -> pd.DataFrame | pl.DataFrame:
     """
-    Reshape a long frame as asked.
+    This function reshapes a long frame as asked.
 
     Args:
         frame (pd.DataFrame): The typed long frame.
@@ -133,7 +133,7 @@ def _shaped(
 
 def _attr(row: pd.Series, *names: str) -> object:
     """
-    Return the first present attribute of a long frame's row.
+    This function returns the first present attribute of a long frame's row.
 
     Args:
         row (pd.Series): A row.

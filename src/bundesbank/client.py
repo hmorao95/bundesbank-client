@@ -1,5 +1,5 @@
 """
-Client for the Deutsche Bundesbank time-series database (SDMX REST).
+This module provides the client for the Deutsche Bundesbank time-series database (SDMX REST).
 
 The Deutsche Bundesbank publishes its statistics (exchange rates, interest
 rates, money and banking, securities, the balance of payments, the financial
@@ -51,69 +51,78 @@ Example:
 
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json  # Reads the service's error documents.
-import numbers  # Accepts numpy integers where ints are.
-from collections.abc import Mapping  # Keys and code lists.
-from pathlib import Path  # Cross-platform paths for the outputs.
-from typing import TYPE_CHECKING, Any, Literal, overload, override
+import json  # For reading the service's error documents
+import numbers  # For accepting numpy integers where ints are
+from collections.abc import Mapping  # For key mappings
+from pathlib import Path  # For the output paths
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For loose argument types
+    Literal,  # For the as_polars overload flags
+    overload,  # For the signatures per output type
+    override,  # For marking the BaseClient hooks
+)
 
-import pandas as pd  # The tabular data type returned throughout.
+import pandas as pd  # For the data frames returned
 
 # Shared plumbing of the wrappers (the client base, logging, retries, frames,
 # SDMX).
-from wrapkit import sdmx
-from wrapkit.client import BaseClient
-from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import RateLimit, RetryPolicy
-from wrapkit.incremental import read_existing, select_new
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
+from wrapkit import sdmx  # For the SDMX structures and readers
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.frames import as_polars as _to_polars  # For the polars conversion
+from wrapkit.http import RateLimit, RetryPolicy  # For the rate limit and retry rules
+from wrapkit.incremental import read_existing, select_new  # For diffing an extract
+from wrapkit.io import write_frame  # For writing datasets to files
+from wrapkit.log import package_logger  # For the package's logger
 
-from bundesbank.exceptions import BotChallengeError, BundesbankError
+from bundesbank.exceptions import (
+    BotChallengeError,  # For the bot-challenge error
+    BundesbankError,  # For the HTTP error answers
+)
 from bundesbank.incremental import (
-    _LOOKBACK_DAYS,
-    _apply_update,
-    _checked,
-    _key_value,
-    _lookback_start,
-    _no_wide,
-    _numeric,
+    _LOOKBACK_DAYS,  # For the default look-back window
+    _apply_update,  # For merging fresh rows into the CSV
+    _checked,  # For checking a stored extract's shape
+    _key_value,  # For an extract's key and value columns
+    _lookback_start,  # For where the look-back re-fetch starts
+    _no_wide,  # For refusing the wide shape in updates
+    _numeric,  # For the value columns read as numbers
 )
 from bundesbank.keys import (
-    AGENCY,
-    _check_codes,
-    _find_component,
-    _flow_id,
-    split_series_id,
+    AGENCY,  # For the agency in metadata paths
+    _check_codes,  # For checking a key's codes
+    _find_component,  # For finding a dimension by id
+    _flow_id,  # For checking dataflow references
+    split_series_id,  # For splitting series ids
 )
-from bundesbank.periods import _bounds
+from bundesbank.periods import _bounds  # For the period bounds sent
 from bundesbank.sdmx_data import (
-    _DATE,
-    _DIST,
-    _KEY,
-    _PERIOD,
-    _SOURCE,
-    _UNIT,
-    _UNIT_MULT,
-    _VALUE,
-    _attr,
-    _long,
-    _shaped,
-    _to_tidy,
+    _DATE,  # For the date column
+    _DIST,  # For the polars install hint
+    _KEY,  # For the key column
+    _PERIOD,  # For the period column
+    _SOURCE,  # For the source named in errors
+    _UNIT,  # For the unit column
+    _UNIT_MULT,  # For the unit multiplier column
+    _VALUE,  # For the value column
+    _attr,  # For reading a row's attributes
+    _long,  # For the typed long frame
+    _shaped,  # For reshaping as asked
+    _to_tidy,  # For the tidy shape
 )
 
 if TYPE_CHECKING:
     # Imported only for type checking; these names are used purely in annotations.
-    import datetime as dt
-    from collections.abc import Sequence
+    import datetime as dt  # For date bounds in annotations
+    from collections.abc import Sequence  # For query parameters
 
-    import polars as pl
-    import requests
-    from wrapkit.io import FrameFormat
+    import polars as pl  # For the polars return types
+    import requests  # For the session and response types
+    from wrapkit.io import FrameFormat  # For the output format type
 
-    from bundesbank.keys import KeySpec
+    from bundesbank.keys import KeySpec  # For the key argument type
 
 __all__ = ["BASE_URL", "RATE_LIMIT", "Bundesbank"]
 
@@ -165,7 +174,7 @@ _log = package_logger(_PACKAGE)
 
 def _error_text(resp: requests.Response) -> str:
     """
-    Extract a short error message from an error answer.
+    This function extracts a short error message from an error answer.
 
     The service answers errors with a small JSON document:
     ``{"detail": "...", "status": 400, "title": "..."}``. ``detail`` (when
@@ -192,7 +201,7 @@ def _error_text(resp: requests.Response) -> str:
 
 def _error_message(resp: requests.Response, path: str) -> str:
     """
-    Build the message of an HTTP error answer.
+    This function builds the message of an HTTP error answer.
 
     Args:
         resp (requests.Response): The failed answer.
@@ -213,7 +222,7 @@ def _error_message(resp: requests.Response, path: str) -> str:
 
 def _is_challenge(resp: requests.Response) -> bool:
     """
-    Tell whether an answer is a bot challenge.
+    This function tells whether an answer is a bot challenge.
 
     None has been seen from this service (it sits behind no CDN challenge),
     but if one is ever put in front, the client stops instead of trying to
@@ -236,7 +245,7 @@ def _is_challenge(resp: requests.Response) -> bool:
 
 def _language(lang: str) -> str:
     """
-    Check the language of the texts asked for.
+    This function checks the language of the texts asked for.
 
     Args:
         lang (str): ``en`` or ``de``.
@@ -256,7 +265,7 @@ def _language(lang: str) -> str:
 
 def _count(value: int | None, name: str) -> str | None:
     """
-    Check an observation count.
+    This function checks an observation count.
 
     Args:
         value (int | None): The count.
@@ -281,7 +290,7 @@ def _count(value: int | None, name: str) -> str | None:
 # --------------------------------------------------------------------------- #
 class Bundesbank(BaseClient):
     """
-    Client for the Deutsche Bundesbank's SDMX web service.
+    This class is the client for the Deutsche Bundesbank's SDMX web service.
 
     One instance lists dataflows, describes their dimensions and codes, builds
     series keys and pulls data into typed DataFrames. Network access and
@@ -329,7 +338,7 @@ class Bundesbank(BaseClient):
         session: requests.Session | None = None,
     ) -> None:
         """
-        Initialise the client; performs no network access.
+        This method initialises the client; it performs no network access.
 
         Args:
             timeout (float): Per-request timeout in seconds.
@@ -355,7 +364,7 @@ class Bundesbank(BaseClient):
     @override
     def _repr_fields(self) -> dict[str, object]:
         """
-        Show the timeout and the language in ``repr``.
+        This method shows the timeout and the language in ``repr``.
 
         Returns:
             dict[str, object]: ``timeout`` and ``lang``, so ``repr`` reads
@@ -369,7 +378,7 @@ class Bundesbank(BaseClient):
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
         """
-        Raise for a bot challenge or an HTTP error, except a 404.
+        This method raises for a bot challenge or an HTTP error, except a 404.
 
         A 404 means that nothing matched; :meth:`_request` decides whether
         that is an error.
@@ -403,7 +412,7 @@ class Bundesbank(BaseClient):
         missing_ok: bool = False,
     ) -> str:
         """
-        Perform one GET below :data:`BASE_URL` and return the body as text.
+        This method performs one GET below :data:`BASE_URL` and returns the body as text.
 
         Waits its turn under :data:`RATE_LIMIT`, calls the service (retrying
         5xx answers and dropped connections) and turns an HTTP error into a
@@ -449,7 +458,7 @@ class Bundesbank(BaseClient):
     # ------------------------------------------------------------------ #
     def dataflows(self, search: str | None = None) -> pd.DataFrame:
         """
-        List the Bundesbank's dataflows.
+        This method lists the Bundesbank's dataflows.
 
         The list (about ninety dataflows) is fetched once per client.
 
@@ -478,7 +487,7 @@ class Bundesbank(BaseClient):
 
     def _structure(self, flow: str) -> sdmx.Structure:
         """
-        Fetch (once per client) a dataflow's structure with its references.
+        This method fetches (once per client) a dataflow's structure with its references.
 
         The dataflow list names the data structure (one request, remembered);
         ``metadata/datastructure/BBK/{id}?references=all`` brings the
@@ -514,7 +523,7 @@ class Bundesbank(BaseClient):
 
     def dimensions(self, flow: str) -> pd.DataFrame:
         """
-        Describe a dataflow's key: its dimensions in order.
+        This method describes a dataflow's key: its dimensions in order.
 
         Args:
             flow (str): The dataflow, such as ``BBEX3``.
@@ -544,7 +553,7 @@ class Bundesbank(BaseClient):
         self, flow: str, dimension: str, search: str | None = None
     ) -> pd.DataFrame:
         """
-        List the codes of a dimension (or a coded attribute such as ``BBK_UNIT_MULT``).
+        This method lists the codes of a dimension (or a coded attribute such as ``BBK_UNIT_MULT``).
 
         Args:
             flow (str): The dataflow.
@@ -574,7 +583,7 @@ class Bundesbank(BaseClient):
 
     def build_key(self, flow: str, values: Mapping[str, Any] | None = None) -> str:
         """
-        Build a series key for a dataflow from dimension values.
+        This method builds a series key for a dataflow from dimension values.
 
         Reads the dimension order from the dataflow's structure (remembered
         per client) and checks every code against the dimension's code list.
@@ -595,7 +604,7 @@ class Bundesbank(BaseClient):
 
     def _key(self, flow: str, key: KeySpec) -> str:
         """
-        Resolve a key argument; a mapping needs the dataflow's structure.
+        This method resolves a key argument; a mapping needs the dataflow's structure.
 
         Args:
             flow (str): The dataflow.
@@ -622,7 +631,7 @@ class Bundesbank(BaseClient):
         last_n: int | None = None,
     ) -> pd.DataFrame:
         """
-        Run one data query and return the typed long frame.
+        This method runs one data query and returns the typed long frame.
 
         Args:
             flow (str): The dataflow.
@@ -701,7 +710,7 @@ class Bundesbank(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Fetch data of a dataflow into a DataFrame.
+        This method fetches data of a dataflow into a DataFrame.
 
         The default (long) frame has one row per series and observation:
         ``key`` (the dimension codes joined by dots, ``D.USD.EUR.BB.AC.000``),
@@ -795,7 +804,7 @@ class Bundesbank(BaseClient):
         as_polars: bool = False,
     ) -> pd.DataFrame | pl.DataFrame:
         """
-        Fetch series by their Bundesbank ids.
+        This method fetches series by their Bundesbank ids.
 
         The Bundesbank quotes a series by its full id, the dataflow and the
         key: ``BBEX3.D.USD.EUR.BB.AC.000``. Each id is one request. The
@@ -849,7 +858,7 @@ class Bundesbank(BaseClient):
 
     def availability(self, flow: str, key: KeySpec = None) -> pd.DataFrame:
         """
-        List the series a key matches, with their first and last periods.
+        This method lists the series a key matches, with their first and last periods.
 
         One request for the first and the last observation of each series.
         The service sends no time range or update time in its structures,
@@ -895,7 +904,7 @@ class Bundesbank(BaseClient):
         self, flow: str, key: KeySpec, kwargs: Mapping[str, Any]
     ) -> pd.DataFrame:
         """
-        Run :meth:`data` for a pandas result, ignoring ``as_polars``.
+        This method runs :meth:`data` for a pandas result, ignoring ``as_polars``.
 
         Args:
             flow (str): The dataflow.
@@ -920,7 +929,7 @@ class Bundesbank(BaseClient):
         kwargs: Mapping[str, Any],
     ) -> Path:
         """
-        Fetch with :meth:`data` and write the result.
+        This method fetches with :meth:`data` and writes the result.
 
         Args:
             path (str | Path): Destination.
@@ -941,7 +950,7 @@ class Bundesbank(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`data` and write a CSV.
+        This method fetches with :meth:`data` and writes a CSV.
 
         Args:
             path (str | Path): Destination ``.csv`` path.
@@ -958,7 +967,7 @@ class Bundesbank(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`data` and write an Excel workbook (sheet ``data``).
+        This method fetches with :meth:`data` and writes an Excel workbook (sheet ``data``).
 
         Args:
             path (str | Path): Destination ``.xlsx`` path.
@@ -975,7 +984,7 @@ class Bundesbank(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`data` and write a Parquet file.
+        This method fetches with :meth:`data` and writes a Parquet file.
 
         Args:
             path (str | Path): Destination ``.parquet`` path.
@@ -992,7 +1001,7 @@ class Bundesbank(BaseClient):
         self, path: str | Path, flow: str, key: KeySpec = None, **kwargs: Any
     ) -> Path:
         """
-        Fetch with :meth:`data` and write JSON records (ISO dates).
+        This method fetches with :meth:`data` and writes JSON records (ISO dates).
 
         Args:
             path (str | Path): Destination ``.json`` path.
@@ -1018,7 +1027,7 @@ class Bundesbank(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Fetch only the observations missing from an already-extracted set.
+        This method fetches only the observations missing from an already-extracted set.
 
         The file-free building block behind :meth:`update_csv`: it fetches with
         :meth:`data` and returns the rows whose key (series key and date; in
@@ -1068,7 +1077,7 @@ class Bundesbank(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Incrementally update a CSV with new and revised observations.
+        This method updates a CSV incrementally with new and revised observations.
 
         On the first run the full extract is written. Later runs re-fetch a
         look-back window: from ``lookback_days`` (730 by default) before the

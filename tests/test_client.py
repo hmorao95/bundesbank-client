@@ -1,36 +1,40 @@
-"""Tests for bundesbank.client; the network is faked throughout."""
+"""This module tests bundesbank.client; the network is faked throughout."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pathlib import Path
-from typing import Any, cast
+from pathlib import Path  # For the temporary output paths
+from typing import Any, cast  # For loose bad counts and the session cast
 
-import pandas as pd
-import polars as pl
-import pytest
+import pandas as pd  # For the expected timestamp
+import polars as pl  # For checking the polars results
+import pytest  # For raises checks, fixtures and approx
 
-from bundesbank import client as client_module
-from bundesbank.client import Bundesbank
-from bundesbank.exceptions import BotChallengeError, BundesbankError, RateLimitError
+from bundesbank import client as client_module  # For the base URL and CSV type
+from bundesbank.client import Bundesbank  # For the client under test
+from bundesbank.exceptions import (
+    BotChallengeError,  # For the bot-challenge error
+    BundesbankError,  # For the base error
+    RateLimitError,  # For the rate-limit error
+)
 from fakes import (
-    DAILY,
-    MONTHLY,
-    FakeResponse,
-    FakeService,
-    fixture_text,
-    session_client,
+    DAILY,  # For the daily key
+    MONTHLY,  # For the monthly key
+    FakeResponse,  # For queued fake answers
+    FakeService,  # For the fake service
+    fixture_text,  # For the error answer fixtures
+    session_client,  # For a client on a fake session
 )
 
 
 def test_repr_and_language() -> None:
-    """Check repr and language."""
+    """This function checks that repr shows the settings and only English or German is accepted."""
     assert repr(Bundesbank(lang="DE")) == "Bundesbank(timeout=120.0, lang='de')"
     with pytest.raises(ValueError, match="lang must be"):
         Bundesbank(lang="fr")
 
 
 def test_faster_than_limit_refused() -> None:
-    """Check faster than limit refused."""
+    """This function checks that a rate faster than the limit is refused."""
     with pytest.raises(RateLimitError):
         Bundesbank(requests_per_second=5)
 
@@ -39,7 +43,7 @@ def test_faster_than_limit_refused() -> None:
 # HTTP choke point
 # --------------------------------------------------------------------------- #
 def test_request_sends_accept_and_decodes() -> None:
-    """Check request sends accept and decodes."""
+    """This function checks that a request sends the Accept header and decodes the body."""
     bbk, session = session_client(FakeResponse(200, "﻿ok"))
     assert bbk._request("data/X/all", [("lang", "en")], accept="text/csv") == "ok"
     url, kwargs = session.calls[0]
@@ -50,14 +54,14 @@ def test_request_sends_accept_and_decodes() -> None:
 
 
 def test_request_without_accept_header() -> None:
-    """Check request without accept header."""
+    """This function checks that a request without accept sends only the User-Agent."""
     bbk, session = session_client(FakeResponse(200, "<x/>"))
     bbk._request("metadata/dataflow/BBK")
     assert session.calls[0][1]["headers"] == {"User-Agent": bbk.user_agent}
 
 
 def test_caller_session_keeps_its_user_agent() -> None:
-    """A caller's session with a User-Agent of its own keeps it."""
+    """This function checks that a caller's session with a User-Agent of its own keeps it."""
     assert not Bundesbank.force_user_agent
     bbk, session = session_client(FakeResponse(200, "ok"))
     session.headers["User-Agent"] = "someone-else/1.0"
@@ -66,7 +70,7 @@ def test_caller_session_keeps_its_user_agent() -> None:
 
 
 def test_user_agent_names_the_package() -> None:
-    """The client's User-Agent names the distribution and the project."""
+    """This function checks that the client's User-Agent names the distribution and the project."""
     assert Bundesbank().user_agent.startswith(
         "Mozilla/5.0 (compatible; bundesbank-client/"
     )
@@ -74,7 +78,7 @@ def test_user_agent_names_the_package() -> None:
 
 
 def test_session_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The client closes a session it created, never one passed in."""
+    """This function checks that the client closes a session it created, never one passed in."""
     closed: list[str] = []
     bbk, session = session_client()
     monkeypatch.setattr(
@@ -89,7 +93,7 @@ def test_session_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_request_logged_without_key(caplog: pytest.LogCaptureFixture) -> None:
-    """The request line names the method, the path and the parameters."""
+    """This function checks that the request line names the method, the path and the parameters."""
     bbk, _ = session_client(FakeResponse(200, "ok"))
     with caplog.at_level("DEBUG", logger="bundesbank"):
         bbk._request("data/X/all", [("lang", "en")])
@@ -97,14 +101,14 @@ def test_request_logged_without_key(caplog: pytest.LogCaptureFixture) -> None:
 
 
 def test_request_json_error_detail() -> None:
-    """Check request json error detail."""
+    """This function checks that a JSON error answer's detail reaches the message."""
     bbk, _ = session_client(FakeResponse(400, fixture_text("error_400.json")))
     with pytest.raises(BundesbankError, match=r"HTTP 400.*does not match frequency D"):
         bbk._request("data/BBEX3/D.USD.EUR.BB.AC.000")
 
 
 def test_request_404_missing_ok_and_not() -> None:
-    """Check request 404 missing ok and not."""
+    """This function checks that a 404 is empty with missing_ok and an error without it."""
     body = fixture_text("error_404.json")
     bbk, _ = session_client(FakeResponse(404, body), FakeResponse(404, body))
     assert not bbk._request("data/X/all", missing_ok=True)
@@ -113,7 +117,7 @@ def test_request_404_missing_ok_and_not() -> None:
 
 
 def test_request_plain_text_and_empty_errors() -> None:
-    """Check request plain text and empty errors."""
+    """This function checks that plain-text and empty error answers give readable messages."""
     bbk, _ = session_client(FakeResponse(500, "boom"), FakeResponse(500, "boom"))
     with pytest.raises(BundesbankError, match=r"HTTP 500.*boom"):
         bbk._request("data/X/all")
@@ -123,21 +127,21 @@ def test_request_plain_text_and_empty_errors() -> None:
 
 
 def test_request_retries_server_errors() -> None:
-    """Check request retries server errors."""
+    """This function checks that server errors are retried."""
     bbk, session = session_client(FakeResponse(503, "busy"), FakeResponse(200, "ok"))
     assert bbk._request("data/X/all") == "ok"
     assert len(session.calls) == 2
 
 
 def test_request_413_hint() -> None:
-    """Check request 413 hint."""
+    """This function checks that a 413 answer hints at a background query."""
     bbk, _ = session_client(FakeResponse(413, '{"title": "Too much"}'))
     with pytest.raises(BundesbankError, match="in the background"):
         bbk._request("data/X/all")
 
 
 def test_request_zip_refused() -> None:
-    """Check request zip refused."""
+    """This function checks that a ZIP archive answer is refused."""
     bbk, _ = session_client(FakeResponse(200, b"PK\x03\x04rest"))
     with pytest.raises(BundesbankError, match="ZIP archive"):
         bbk._request("data/X/all")
@@ -152,14 +156,14 @@ def test_request_zip_refused() -> None:
     ],
 )
 def test_bot_challenge(resp: FakeResponse) -> None:
-    """Check bot challenge."""
+    """This function checks that a bot challenge raises BotChallengeError."""
     bbk, _ = session_client(resp, resp)
     with pytest.raises(BotChallengeError, match="does not try to pass it"):
         bbk._request("data/X/all")
 
 
 def test_plain_403_is_not_a_challenge() -> None:
-    """Check plain 403 is not a challenge."""
+    """This function checks that a plain 403 is not taken for a bot challenge."""
     bbk, _ = session_client(FakeResponse(403, '{"title": "Forbidden"}'))
     with pytest.raises(BundesbankError, match="Forbidden") as info:
         bbk._request("data/X/all")
@@ -167,7 +171,7 @@ def test_plain_403_is_not_a_challenge() -> None:
 
 
 def test_requests_are_spaced(sleeps: list[float]) -> None:
-    """Check requests are spaced."""
+    """This function checks that requests are spaced by the rate limit."""
     bbk, _ = session_client(FakeResponse(200, "a"), FakeResponse(200, "b"))
     bbk._request("x")
     bbk._request("y")
@@ -179,7 +183,7 @@ def test_requests_are_spaced(sleeps: list[float]) -> None:
 # Browsing
 # --------------------------------------------------------------------------- #
 def test_dataflows_listed_once(client: Bundesbank, service: FakeService) -> None:
-    """Check dataflows listed once."""
+    """This function checks that dataflows are fetched once and searched locally."""
     flows = client.dataflows()
     assert flows.columns.tolist() == ["flow", "name", "structure", "version"]
     assert flows["flow"].tolist() == ["BBEE1", "BBEX3", "BBK01", "BBSIS"]
@@ -189,7 +193,7 @@ def test_dataflows_listed_once(client: Bundesbank, service: FakeService) -> None
 
 
 def test_dimensions(client: Bundesbank, service: FakeService) -> None:
-    """Check dimensions."""
+    """This function checks that dimensions list the key in order from one structure request."""
     dims = client.dimensions("bbex3")
     assert dims["dimension"].tolist()[:2] == ["BBK_STD_FREQ", "BBK_STD_CURRENCY"]
     assert dims["name"].iloc[0] == "Frequency (BBk)"
@@ -203,13 +207,13 @@ def test_dimensions(client: Bundesbank, service: FakeService) -> None:
 
 
 def test_unknown_dataflow(client: Bundesbank) -> None:
-    """Check unknown dataflow."""
+    """This function checks that an unknown dataflow is an error."""
     with pytest.raises(BundesbankError, match="no dataflow 'NOPE'"):
         client.dimensions("NOPE")
 
 
 def test_codes(client: Bundesbank) -> None:
-    """Check codes."""
+    """This function checks that codes are listed, searched and checked."""
     assert client.codes("BBEX3", "bbk_std_currency")["code"].tolist() == [
         "EUR",
         "JPY",
@@ -226,7 +230,7 @@ def test_codes(client: Bundesbank) -> None:
 
 
 def test_build_key(client: Bundesbank) -> None:
-    """Check build key."""
+    """This function checks that keys are built from dimension values and bad values are errors."""
     key = client.build_key(
         "BBEX3", {"bbk_std_freq": "D", "BBK_STD_CURRENCY": ["USD", "JPY"]}
     )
@@ -244,7 +248,7 @@ def test_build_key(client: Bundesbank) -> None:
 # Data
 # --------------------------------------------------------------------------- #
 def test_data_long(client: Bundesbank, service: FakeService) -> None:
-    """Check data long."""
+    """This function checks that a long data query sends its periods and returns typed rows."""
     frame = client.data("BBEX3", DAILY, start="2026-12", end="2026")
     path, params, accept = service.calls[-1]
     assert path == f"data/BBEX3/{DAILY}"
@@ -260,7 +264,7 @@ def test_data_long(client: Bundesbank, service: FakeService) -> None:
 
 
 def test_data_counts_and_language(service: FakeService) -> None:
-    """Check data counts and language."""
+    """This function checks that observation counts and the language reach the query."""
     Bundesbank(lang="de").data("BBEX3", DAILY, first_n=2, last_n=1)
     assert service.calls[-1][1] == [
         ("lang", "de"),
@@ -271,13 +275,13 @@ def test_data_counts_and_language(service: FakeService) -> None:
 
 @pytest.mark.parametrize("bad", [0, -1, 1.5, True, "3"])
 def test_data_bad_count(client: Bundesbank, bad: Any) -> None:
-    """Check data bad count."""
+    """This function checks that a bad observation count is an error."""
     with pytest.raises(ValueError, match="positive whole number"):
         client.data("BBEX3", DAILY, last_n=bad)
 
 
 def test_data_mapping_key(client: Bundesbank, service: FakeService) -> None:
-    """Check data mapping key."""
+    """This function checks that a mapping key fetches the same data as a key string."""
     frame = client.data(
         "BBEX3",
         {
@@ -294,7 +298,7 @@ def test_data_mapping_key(client: Bundesbank, service: FakeService) -> None:
 
 
 def test_data_all_and_no_match(client: Bundesbank, service: FakeService) -> None:
-    """Check data all and no match."""
+    """This function checks that the all key works and no match gives empty frames."""
     assert client.data("BBEX3").empty
     assert service.paths()[-1] == "data/BBEX3/all"
     assert client.data("BBEX3", "Q.USD.EUR.BB.AC.000", tidy=True).empty
@@ -304,13 +308,13 @@ def test_data_all_and_no_match(client: Bundesbank, service: FakeService) -> None
 
 
 def test_data_bad_key(client: Bundesbank) -> None:
-    """Check data bad key."""
+    """This function checks that a malformed key is an error."""
     with pytest.raises(ValueError, match="not a series key"):
         client.data("BBEX3", "D/USD")
 
 
 def test_data_wide(client: Bundesbank) -> None:
-    """Check data wide."""
+    """This function checks that the wide shape has one column per series."""
     wide = client.data("BBEX3", MONTHLY, wide=True)
     assert wide.columns.tolist() == [
         "date",
@@ -321,7 +325,7 @@ def test_data_wide(client: Bundesbank) -> None:
 
 
 def test_data_tidy(client: Bundesbank) -> None:
-    """Check data tidy."""
+    """This function checks that the tidy shape has the dimension, value and unit columns."""
     tidy = client.data("BBEX3", MONTHLY, tidy=True)
     assert tidy.columns.tolist() == [
         "date",
@@ -339,7 +343,7 @@ def test_data_tidy(client: Bundesbank) -> None:
 
 
 def test_data_wide_and_tidy_refused(client: Bundesbank) -> None:
-    """Check data wide and tidy refused."""
+    """This function checks that asking for both wide and tidy is an error."""
     with pytest.raises(ValueError, match="Pick one"):
         client.data("BBEX3", DAILY, wide=True, tidy=True)
     with pytest.raises(ValueError, match="Pick one"):
@@ -347,14 +351,14 @@ def test_data_wide_and_tidy_refused(client: Bundesbank) -> None:
 
 
 def test_data_polars(client: Bundesbank) -> None:
-    """Check data polars."""
+    """This function checks that as_polars returns a polars frame."""
     frame = client.data("BBEX3", MONTHLY, tidy=True, as_polars=True)
     assert isinstance(frame, pl.DataFrame)
     assert frame.height == 6
 
 
 def test_series_by_id(client: Bundesbank, service: FakeService) -> None:
-    """Check series by id."""
+    """This function checks that a series is fetched by its Bundesbank id."""
     frame = client.series(f"BBEX3.{DAILY}", start="2026-12-10")
     assert frame["key"].unique().tolist() == [
         "BBEX3.D.JPY.EUR.BB.AC.000",
@@ -364,7 +368,7 @@ def test_series_by_id(client: Bundesbank, service: FakeService) -> None:
 
 
 def test_series_several_ids(client: Bundesbank, service: FakeService) -> None:
-    """Check series several ids."""
+    """This function checks that several series ids are fetched and combined in each shape."""
     wide = client.series(
         [f"bbex3.{DAILY}", f"BBEX3.{MONTHLY}", "BBEX3.Q.X.EUR.BB.AC.000"], wide=True
     )
@@ -379,14 +383,14 @@ def test_series_several_ids(client: Bundesbank, service: FakeService) -> None:
 
 
 def test_series_nothing(client: Bundesbank) -> None:
-    """Check series nothing."""
+    """This function checks that no observations give an empty frame and no ids are an error."""
     assert client.series("BBEX3.Q.X.EUR.BB.AC.000").empty
     with pytest.raises(ValueError, match="at least one"):
         client.series([])
 
 
 def test_availability(client: Bundesbank, service: FakeService) -> None:
-    """Check availability."""
+    """This function checks that availability lists each series' first and last periods."""
     avail = client.availability("BBEX3", "M..EUR.BB.AC.A01")
     assert service.calls[-1][1] == [
         ("lang", "en"),
@@ -404,14 +408,14 @@ def test_availability(client: Bundesbank, service: FakeService) -> None:
 
 
 def test_availability_german_titles(service: FakeService) -> None:
-    """Check availability german titles."""
+    """This function checks that availability takes German titles when the language is German."""
     service.data["data/BBEX3/D.USD+JPY.EUR.BB.AC.000"] = "data_daily_de.csv"
     avail = Bundesbank(lang="de").availability("BBEX3", DAILY)
     assert avail["title"].iloc[0] == "Testkurs / 1 EUR = ... JPY"
 
 
 def test_availability_empty(client: Bundesbank) -> None:
-    """Check availability empty."""
+    """This function checks that an empty availability still has its columns."""
     avail = client.availability("BBEX3", "Q.X.EUR.BB.AC.000")
     assert avail.empty
     assert "last_value" in avail.columns
@@ -430,7 +434,7 @@ def test_availability_empty(client: Bundesbank) -> None:
     ],
 )
 def test_writers(client: Bundesbank, tmp_path: Path, method: str, suffix: str) -> None:
-    """Check writers."""
+    """This function checks that each writer writes a non-empty file."""
     path = getattr(client, method)(
         tmp_path / f"fx{suffix}", "BBEX3", MONTHLY, tidy=True, as_polars=True
     )

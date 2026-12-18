@@ -1,5 +1,5 @@
 """
-Command-line interface: the ``bundesbank`` console script and ``python -m bundesbank``.
+This module provides the command-line interface: the ``bundesbank`` console script and ``python -m bundesbank``.
 
 A small :class:`_Cli` facade over :class:`~bundesbank.client.Bundesbank`
 that `python-fire <https://github.com/google/python-fire>`_ turns into
@@ -12,24 +12,35 @@ Command line:
     bundesbank update-csv fx.csv BBEX3 M.USD+JPY.EUR.BB.AC.A01 --tidy
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import sys
-from typing import TYPE_CHECKING
+import io  # For spotting text streams to reconfigure
+import sys  # For the arguments and the standard streams
+from typing import TYPE_CHECKING  # For type-only imports
 
-import requests  # Its errors are expected CLI failures.
-from wrapkit.cli import as_text, resolve_out, run, set_parse_fns
-from wrapkit.io import write_frame
-from wrapkit.log import configure_logging, package_logger
+import requests  # For the HTTP errors the CLI reports
+from wrapkit.cli import (
+    as_text,  # For passing Fire values on as text
+    resolve_out,  # For sending bare file names to outputs/
+    run,  # For running the Fire CLI with one-line errors
+    set_parse_fns,  # For keeping raw arguments as text
+)
+from wrapkit.io import write_frame  # For writing a result to a file
+from wrapkit.log import configure_logging, package_logger  # For the CLI's logging setup
 
-from bundesbank.client import Bundesbank
-from bundesbank.incremental import _LOOKBACK_DAYS
-from bundesbank.sdmx_data import _KEY, _PERIOD, _UNIT, _UNIT_MULT, _VALUE
+from bundesbank.client import Bundesbank  # For the client the CLI drives
+from bundesbank.incremental import _LOOKBACK_DAYS  # For the default look-back window
+from bundesbank.sdmx_data import (
+    _KEY,  # For the key column name
+    _PERIOD,  # For the period column name
+    _UNIT,  # For the unit column name
+    _UNIT_MULT,  # For the unit multiplier column name
+    _VALUE,  # For the value column name
+)
 
 if TYPE_CHECKING:
     # Imported only for type checking; used purely in annotations.
-    import pandas as pd
+    import pandas as pd  # For the frame type in annotations
 
 __all__ = ["cli", "main"]
 
@@ -45,7 +56,7 @@ _MAIN_COLUMNS = (_KEY, _PERIOD, _VALUE, "obs_status", _UNIT, _UNIT_MULT)
 
 def _main_columns(frame: pd.DataFrame) -> list[str]:
     """
-    Pick the columns the CLI prints for a long frame.
+    This function picks the columns the CLI prints for a long frame.
 
     Args:
         frame (pd.DataFrame): A long frame.
@@ -79,7 +90,7 @@ _RAW_TEXT_ARGS = (
 
 def _dims(value: str | None) -> dict[str, str] | None:
     """
-    Parse the CLI's ``--dims`` argument.
+    This function parses the CLI's ``--dims`` argument.
 
     Args:
         value (str | None): ``BBK_STD_FREQ=D;BBK_STD_CURRENCY=USD+JPY``.
@@ -106,7 +117,7 @@ def _dims(value: str | None) -> dict[str, str] | None:
 
 class _Cli:
     """
-    Command-line facade over :class:`Bundesbank`, exposed through python-fire.
+    This class is the command-line facade over :class:`Bundesbank`, exposed through python-fire.
 
     Each method becomes a subcommand. Tables are returned as text; with
     ``--out`` the result is written instead (the suffix picks CSV, Excel,
@@ -122,7 +133,7 @@ class _Cli:
         self, log_level: str = "WARNING", log_file: str | None = None, lang: str = "en"
     ) -> None:
         """
-        Set up CLI logging and a default :class:`Bundesbank` client.
+        This method sets up CLI logging and a default :class:`Bundesbank` client.
 
         Tests replace ``Bundesbank`` with a client fed by a fake service.
 
@@ -146,7 +157,7 @@ class _Cli:
     @staticmethod
     def _show(frame: pd.DataFrame, out: str | None, *, long: bool = False) -> str:
         """
-        Render a frame as text, or write it to ``out``.
+        This method renders a frame as text, or writes it to ``out``.
 
         Args:
             frame (pd.DataFrame): The result.
@@ -168,7 +179,7 @@ class _Cli:
 
     def dataflows(self, search: str | None = None, out: str | None = None) -> str:
         """
-        List the Bundesbank's dataflows.
+        This method lists the Bundesbank's dataflows.
 
         Args:
             search (str | None): Text to look for in the id, name or structure.
@@ -181,7 +192,7 @@ class _Cli:
 
     def dimensions(self, flow: str) -> str:
         """
-        Describe a dataflow's key dimensions.
+        This method describes a dataflow's key dimensions.
 
         Args:
             flow (str): The dataflow.
@@ -199,7 +210,7 @@ class _Cli:
         out: str | None = None,
     ) -> str:
         """
-        List the codes of a dimension or coded attribute.
+        This method lists the codes of a dimension or coded attribute.
 
         Args:
             flow (str): The dataflow.
@@ -214,7 +225,7 @@ class _Cli:
 
     def build_key(self, flow: str, dims: str | None = None) -> str:
         """
-        Build a series key from dimension values.
+        This method builds a series key from dimension values.
 
         Args:
             flow (str): The dataflow.
@@ -233,7 +244,7 @@ class _Cli:
         out: str | None = None,
     ) -> str:
         """
-        List the series a key matches, with their first and last periods.
+        This method lists the series a key matches, with their first and last periods.
 
         Args:
             flow (str): The dataflow.
@@ -262,7 +273,7 @@ class _Cli:
         wide: bool = False,
     ) -> str:
         """
-        Fetch data of a dataflow and print them or write them to ``out``.
+        This method fetches data of a dataflow and prints them or writes them to ``out``.
 
         Args:
             flow (str): The dataflow.
@@ -299,7 +310,7 @@ class _Cli:
         wide: bool = False,
     ) -> str:
         """
-        Fetch series by their Bundesbank ids and print or write them.
+        This method fetches series by their Bundesbank ids and prints or writes them.
 
         Args:
             series_id (str): One id (``BBEX3.D.USD.EUR.BB.AC.000``) or several
@@ -335,7 +346,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Incrementally update a CSV and report the row count.
+        This method updates a CSV incrementally and reports the row count.
 
         Args:
             path (str): CSV to create or update; a bare name goes to ``outputs/``.
@@ -366,7 +377,7 @@ set_parse_fns(_Cli, dict.fromkeys(_RAW_TEXT_ARGS, str))
 
 def main(argv: list[str] | None = None) -> None:
     """
-    Run the Fire-generated command-line interface.
+    This function runs the Fire-generated command-line interface.
 
     An expected error (bad key, period or argument type, unknown dimension,
     missing output folder, HTTP failure, bot challenge) prints a concise
@@ -395,7 +406,7 @@ def main(argv: list[str] | None = None) -> None:
 
 def _utf8_pipes() -> None:
     """
-    Write UTF-8 to stdout and stderr when they are pipes or files.
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so German text (``Außenhandel``) piped to another program or
@@ -411,7 +422,7 @@ def _utf8_pipes() -> None:
 
 def cli() -> None:
     """
-    Run the ``bundesbank`` console script (and ``python -m bundesbank``).
+    This function runs the ``bundesbank`` console script (and ``python -m bundesbank``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``; this returns ``None``, so a successful command exits 0

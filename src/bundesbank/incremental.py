@@ -1,5 +1,5 @@
 """
-Incremental CSV updates: the look-back window and the upsert.
+This module handles incremental CSV updates: the look-back window and the upsert.
 
 The shared helpers (reading a stored extract, picking new and revised rows,
 the upsert) come from :mod:`wrapkit.incremental`; the look-back start and the
@@ -7,24 +7,30 @@ checks on a stored extract's shape stay here. No HTTP: the client fetches,
 these helpers merge.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import numbers  # Accepts numpy integers where ints are.
-from typing import TYPE_CHECKING, Any
+import numbers  # For accepting numpy integers where ints are
+from typing import TYPE_CHECKING, Any  # For type-only imports and loose arguments
 
-import pandas as pd  # The tabular data type returned throughout.
-from wrapkit import sdmx
-from wrapkit.incremental import read_existing, select_new, upsert
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
+import pandas as pd  # For reading the stored dates and CSV
+from wrapkit import sdmx  # For the dimension columns
+from wrapkit.incremental import read_existing, select_new, upsert  # For the upsert
+from wrapkit.io import write_frame  # For writing the merged CSV
+from wrapkit.log import package_logger  # For the package's logger
 
-from bundesbank.sdmx_data import _DATE, _KEY, _LABEL, _PERIOD, _VALUE
+from bundesbank.sdmx_data import (
+    _DATE,  # For the date column
+    _KEY,  # For the key column
+    _LABEL,  # For the label suffix
+    _PERIOD,  # For the period column
+    _VALUE,  # For the value column
+)
 
 if TYPE_CHECKING:
     # Imported only for type checking; used purely in annotations.
-    import datetime as dt
-    from collections.abc import Mapping, Sequence
-    from pathlib import Path
+    import datetime as dt  # For date bounds in annotations
+    from collections.abc import Mapping, Sequence  # For argument and column types
+    from pathlib import Path  # For the stored CSV's path type
 
 # The tidy shape's compared columns.
 _TIDY_VALUES = ("value", "unit")
@@ -38,7 +44,7 @@ _log = package_logger("bundesbank")
 
 def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
     """
-    Return where a look-back re-fetch of a stored extract starts.
+    This function returns where a look-back re-fetch of a stored extract starts.
 
     Each series' last stored date is found (by ``key`` in the long shape, by
     the dimensions in the tidy one); the earliest of them, less ``days``, is
@@ -77,7 +83,7 @@ def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
 
 def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFrame:
     """
-    Merge fetched rows into a stored CSV extract.
+    This function merges fetched rows into a stored CSV extract.
 
     Args:
         path (Path): The stored CSV (it exists and is not empty).
@@ -107,7 +113,7 @@ def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFram
 
 def _no_wide(kwargs: Mapping[str, Any]) -> None:
     """
-    Refuse the wide shape for incremental updates.
+    This function refuses the wide shape for incremental updates.
 
     Args:
         kwargs (Mapping[str, Any]): The :meth:`Bundesbank.data` arguments.
@@ -122,7 +128,7 @@ def _no_wide(kwargs: Mapping[str, Any]) -> None:
 
 def _key_value(fresh: pd.DataFrame, *, tidy: bool) -> tuple[list[str], list[str]]:
     """
-    Return the key and compared columns of an extract.
+    This function returns the key and compared columns of an extract.
 
     Args:
         fresh (pd.DataFrame): A freshly fetched frame.
@@ -141,7 +147,7 @@ def _key_value(fresh: pd.DataFrame, *, tidy: bool) -> tuple[list[str], list[str]
 
 def _numeric(values: Sequence[str]) -> list[str]:
     """
-    Return the value columns to parse as numbers when reading a stored CSV.
+    This function returns the value columns to parse as numbers when reading a stored CSV.
 
     Args:
         values (Sequence[str]): The compared value columns.
@@ -154,7 +160,7 @@ def _numeric(values: Sequence[str]) -> list[str]:
 
 def _checked(prior: pd.DataFrame, path: str | Path, *, tidy: bool) -> pd.DataFrame:
     """
-    Check that a stored extract has the shape being updated.
+    This function checks that a stored extract has the shape being updated.
 
     Args:
         prior (pd.DataFrame): The stored rows.
