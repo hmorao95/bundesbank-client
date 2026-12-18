@@ -1,19 +1,19 @@
-"""Tests for bundesbank.periods."""
+"""This module tests bundesbank.periods."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt
-from typing import Any
+import datetime as dt  # For the date bounds
+from typing import Any  # For loose parametrised bounds
 
-import pandas as pd
-import pytest
+import pandas as pd  # For the expected timestamp
+import pytest  # For raises checks and parametrisation
 
-import bundesbank
-from bundesbank import periods
+import bundesbank  # For the public period parser
+from bundesbank import periods  # For the bounds helper
 
 
 def test_parse_period() -> None:
-    """Check parse period."""
+    """This function checks that period labels parse to their first day and bad labels fail."""
     assert bundesbank.parse_period("2024-Q2") == pd.Timestamp("2024-04-01")
     with pytest.raises(ValueError, match="Cannot parse"):
         bundesbank.parse_period("June")
@@ -31,12 +31,12 @@ def test_parse_period() -> None:
     ],
 )
 def test_bounds_are_days(start: Any, end: Any, expected: tuple[Any, Any]) -> None:
-    """Check bounds are days."""
+    """This function checks that start and end become the days sent to the service."""
     assert periods._bounds(start, end) == expected
 
 
 def test_bounds_errors() -> None:
-    """Check bounds errors."""
+    """This function checks that reversed or unparsable bounds are errors."""
     with pytest.raises(ValueError, match="after"):
         periods._bounds("2025", "2024")
     with pytest.raises(ValueError, match="not a period"):

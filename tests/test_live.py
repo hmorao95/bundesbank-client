@@ -1,11 +1,11 @@
-"""Live smoke test against the real Bundesbank API (run with -m live)."""
+"""This module holds a live smoke test against the real Bundesbank API (run with -m live)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pytest
+import pytest  # For the live marker
 
-from bundesbank.client import Bundesbank
-from fakes import MONTHLY
+from bundesbank.client import Bundesbank  # For the client under test
+from fakes import MONTHLY  # For the monthly key
 
 
 # --------------------------------------------------------------------------- #
@@ -13,7 +13,7 @@ from fakes import MONTHLY
 # --------------------------------------------------------------------------- #
 @pytest.mark.live
 def test_live_smoke() -> None:
-    """Two requests to the real service, two seconds apart."""
+    """This function checks that two requests to the real service succeed two seconds apart."""
     bbk = Bundesbank()
     daily = bbk.series("BBEX3.D.USD.EUR.BB.AC.000", last_n=3)
     assert len(daily) == 3

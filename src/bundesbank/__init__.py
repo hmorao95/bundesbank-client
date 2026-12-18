@@ -1,5 +1,5 @@
 """
-Public package interface for :mod:`bundesbank`.
+This module is the public package interface for :mod:`bundesbank`.
 
 This package wraps the Deutsche Bundesbank's time-series database, served by
 its SDMX REST web service: exchange rates, interest rates, money and banking,
@@ -30,13 +30,25 @@ Exports:
     main: Entry point for the ``python-fire`` command-line interface.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from bundesbank.cli import main
-from bundesbank.client import BASE_URL, RATE_LIMIT, Bundesbank
-from bundesbank.exceptions import BotChallengeError, BundesbankError, RateLimitError
-from bundesbank.keys import AGENCY, KeySpec, split_series_id
-from bundesbank.periods import parse_period
+from bundesbank.cli import main  # For re-exporting the CLI entry point
+from bundesbank.client import (
+    BASE_URL,  # For re-exporting the API root URL
+    RATE_LIMIT,  # For re-exporting the request limit
+    Bundesbank,  # For re-exporting the client class
+)
+from bundesbank.exceptions import (
+    BotChallengeError,  # For re-exporting the bot-challenge error
+    BundesbankError,  # For re-exporting the base error
+    RateLimitError,  # For re-exporting the rate-limit error
+)
+from bundesbank.keys import (
+    AGENCY,  # For re-exporting the agency id
+    KeySpec,  # For re-exporting the key argument type
+    split_series_id,  # For re-exporting the series-id splitter
+)
+from bundesbank.periods import parse_period  # For re-exporting the period parser
 
 #: The package version (kept equal to pyproject.toml and CITATION.cff).
 __version__ = "0.1.0"

@@ -1,16 +1,16 @@
-"""Tests for the package interface: exports and versions."""
+"""This module tests the package interface: exports and versions."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import tomllib
+import tomllib  # For reading pyproject.toml
 
-import bundesbank
-from bundesbank.client import RATE_LIMIT
-from fakes import ROOT
+import bundesbank  # For the package's version and exports
+from bundesbank.client import RATE_LIMIT  # For checking the published limit
+from fakes import ROOT  # For the repository root
 
 
 def test_versions_agree() -> None:
-    """Check versions agree."""
+    """This function checks that the versions in pyproject.toml, CITATION.cff and the README agree."""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     version = project["project"]["version"]
     citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
@@ -21,7 +21,7 @@ def test_versions_agree() -> None:
 
 
 def test_exports() -> None:
-    """Check exports."""
+    """This function checks that the package exports its main names and the rate limit."""
     assert set(bundesbank.__all__) >= {"Bundesbank", "BundesbankError", "main"}
     assert RATE_LIMIT.per_minute == 30
     assert "no published limit" in RATE_LIMIT.source

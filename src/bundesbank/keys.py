@@ -1,5 +1,5 @@
 """
-Dataflow references, series ids and series keys.
+This module handles dataflow references, series ids and series keys.
 
 The Bundesbank quotes a series by its full id, the dataflow and the key
 (``BBEX3.D.USD.EUR.BB.AC.000``); a key has one code per dimension of the
@@ -8,12 +8,12 @@ dataflow's data structure. Key building and parsing come from
 against a parsed structure stay here.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import re  # Validates series ids.
-from collections.abc import Mapping, Sequence  # Keys and code lists.
+import re  # For validating series ids
+from collections.abc import Mapping, Sequence  # For the key argument type
 
-from wrapkit import sdmx
+from wrapkit import sdmx  # For parsing dataflows and checking codes
 
 __all__ = ["AGENCY", "KeySpec", "split_series_id"]
 
@@ -32,7 +32,7 @@ _SERIES_ID = re.compile(r"^([A-Za-z0-9_@$\-]+)\.([A-Za-z0-9_@$\-+.]+)$")
 
 def split_series_id(series_id: str) -> tuple[str, str]:
     """
-    Split a Bundesbank series id into its dataflow and key.
+    This function splits a Bundesbank series id into its dataflow and key.
 
     Args:
         series_id (str): Such as ``BBEX3.D.USD.EUR.BB.AC.000``, as quoted on
@@ -58,7 +58,7 @@ def split_series_id(series_id: str) -> tuple[str, str]:
 
 def _flow_id(flow: str) -> str:
     """
-    Check a dataflow reference and return its id.
+    This function checks a dataflow reference and returns its id.
 
     Args:
         flow (str): ``BBEX3``, ``BBK,BBEX3`` or ``BBK,BBEX3,1.0``.
@@ -80,7 +80,7 @@ def _flow_id(flow: str) -> str:
 
 def _find_component(spec: sdmx.Structure, name: str) -> sdmx.Component:
     """
-    Find a dimension or attribute by id, ignoring case.
+    This function finds a dimension or attribute by id, ignoring case.
 
     Args:
         spec (sdmx.Structure): The structure.
@@ -103,7 +103,7 @@ def _find_component(spec: sdmx.Structure, name: str) -> sdmx.Component:
 
 def _check_codes(spec: sdmx.Structure, key: str) -> None:
     """
-    Check every code of a key against its dimension's code list.
+    This function checks every code of a key against its dimension's code list.
 
     Args:
         spec (sdmx.Structure): The structure.

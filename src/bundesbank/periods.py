@@ -1,28 +1,28 @@
 """
-Period labels and the period bounds sent to the service.
+This module handles period labels and the period bounds sent to the service.
 
 The service refuses a bound coarser than a series' frequency, so
 :func:`_bounds` always sends days (the period's first day, the period's
 last day). Period labels are parsed by :mod:`wrapkit.sdmx`.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING  # For type-only imports
 
-import pandas as pd  # The period start is a Timestamp.
-from wrapkit import sdmx
+import pandas as pd  # For the period start type
+from wrapkit import sdmx  # For parsing periods and bounds
 
 if TYPE_CHECKING:
     # Imported only for type checking; used purely in annotations.
-    import datetime as dt
+    import datetime as dt  # For date bounds in annotations
 
 __all__ = ["parse_period"]
 
 
 def parse_period(label: str) -> pd.Timestamp:
     """
-    Turn an SDMX period label into the first day of the period.
+    This function turns an SDMX period label into the first day of the period.
 
     The labels follow the frequency: ``2024`` (annual), ``2024-S1``
     (half-year), ``2024-Q2`` (quarter), ``2024-06`` (month), ``2024-W23``
@@ -44,7 +44,7 @@ def _bounds(
     start: str | dt.date | None, end: str | dt.date | None
 ) -> tuple[str | None, str | None]:
     """
-    Turn ``start``/``end`` into the days the service is sent.
+    This function turns ``start``/``end`` into the days the service is sent.
 
     The service refuses a bound coarser than a series' frequency
     (``startPeriod=2024`` for a daily series is HTTP 400 "Period restriction

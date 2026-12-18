@@ -1,25 +1,29 @@
-"""Tests for bundesbank.cli; the network is faked throughout."""
+"""This module tests bundesbank.cli; the network is faked throughout."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import sys
-from pathlib import Path
+import sys  # For faking the arguments and streams
+from pathlib import Path  # For the temporary output paths
 
-import fire
-import pytest
+import fire  # For running the CLI class through Fire
+import pytest  # For raises checks and fixtures
 
-from bundesbank import cli
-from fakes import DAILY, MONTHLY, FakeService
+from bundesbank import cli  # For the CLI module under test
+from fakes import (
+    DAILY,  # For the daily key
+    MONTHLY,  # For the monthly key
+    FakeService,  # For the fake service
+)
 
 
 def run_cli(args: list[str]) -> str:
-    """Run cli."""
+    """This function runs the CLI class through Fire and returns the result as text."""
     result = fire.Fire(cli._Cli, command=args)
     return str(result)
 
 
 def test_cli_browse(service: FakeService) -> None:
-    """Check cli browse."""
+    """This function checks that the browsing commands list dataflows, dimensions, codes, keys and availability."""
     assert "BBEX3" in run_cli(["dataflows", "--search", "exchange"])
     assert "BBK_STD_FREQ" in run_cli(["dimensions", "BBEX3"])
     assert "US dollar" in run_cli(["codes", "BBEX3", "BBK_STD_CURRENCY"])
@@ -36,7 +40,7 @@ def test_cli_browse(service: FakeService) -> None:
 
 
 def test_cli_data_and_series(service: FakeService, tmp_path: Path) -> None:
-    """Check cli data and series."""
+    """This function checks that the data and series commands print or write their results."""
     text = run_cli(["data", "BBEX3", MONTHLY, "--start", "2026-06"])
     assert "obs_value" in text
     assert "bbk_title_eng" not in text  # only the main columns are printed
@@ -51,7 +55,7 @@ def test_cli_data_and_series(service: FakeService, tmp_path: Path) -> None:
 
 
 def test_cli_update_and_lang(service: FakeService, tmp_path: Path) -> None:
-    """Check cli update and lang."""
+    """This function checks that update-csv writes new rows and that --lang reaches the query."""
     path = tmp_path / "fx.csv"
     text = run_cli(
         [
@@ -69,7 +73,7 @@ def test_cli_update_and_lang(service: FakeService, tmp_path: Path) -> None:
 
 
 def test_cli_bad_dims(service: FakeService) -> None:
-    """Check cli bad dims."""
+    """This function checks that a --dims entry without a code is an error."""
     with pytest.raises(ValueError, match="DIMENSION=CODE"):
         run_cli(["build-key", "BBEX3", "--dims", "BBK_STD_FREQ"])
 
@@ -77,7 +81,7 @@ def test_cli_bad_dims(service: FakeService) -> None:
 def test_main_error_exit(
     service: FakeService, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Check main error exit."""
+    """This function checks that main prints an expected error and exits 1."""
     with pytest.raises(SystemExit) as info:
         cli.main(["data", "BBEX3", "D/USD"])
     assert info.value.code == 1
@@ -87,7 +91,7 @@ def test_main_error_exit(
 def test_main_returns_none(
     service: FakeService, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Check main returns none."""
+    """This function checks that main returns None after printing the result."""
     assert cli.main(["build-key", "BBEX3"]) is None  # type: ignore[func-returns-value]
     assert "....." in capsys.readouterr().out
 
@@ -97,7 +101,7 @@ def test_entry_point(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Check entry point."""
+    """This function checks that the console-script entry point reads sys.argv and returns None."""
     monkeypatch.setattr(
         sys, "argv", ["bundesbank", "build-key", "BBEX3", "--dims", "BBK_STD_FREQ=D"]
     )
@@ -106,20 +110,20 @@ def test_entry_point(
 
 
 def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Check utf8 pipes."""
+    """This function checks that piped standard streams are switched to UTF-8."""
 
     class Stream:
         def __init__(self) -> None:
-            """Start with no calls recorded."""
+            """This method starts with no calls recorded."""
             self.encoding = "cp1252"
 
         @staticmethod
         def isatty() -> bool:
-            """Pretend to be a pipe."""
+            """This method pretends to be a pipe."""
             return False
 
         def reconfigure(self, encoding: str) -> None:
-            """Take the new encoding."""
+            """This method takes the new encoding."""
             self.encoding = encoding
 
     piped = Stream()
