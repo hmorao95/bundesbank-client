@@ -1,6 +1,10 @@
 # bundesbank-client
+*This project is independent and not affiliated with or endorsed by the Deutsche Bundesbank.*
+*It was built to make research data extraction from the Deutsche Bundesbank less burdensome and more reproducible: every request is rate-limited, logged and recorded with its provenance.*
 
 [![PyPI](https://img.shields.io/pypi/v/bundesbank-client.svg)](https://pypi.org/project/bundesbank-client/)
+[![Downloads](https://static.pepy.tech/badge/bundesbank-client/month)](https://pepy.tech/projects/bundesbank-client)
+[![GitHub release](https://img.shields.io/github/v/release/hmorao95/bundesbank-client)](https://github.com/hmorao95/bundesbank-client/releases)
 [![CI](https://github.com/hmorao95/bundesbank-client/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/bundesbank-client/actions/workflows/ci.yml)
 [![Docs](https://github.com/hmorao95/bundesbank-client/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/bundesbank-client/actions/workflows/docs.yml)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
