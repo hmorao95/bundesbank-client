@@ -23,7 +23,7 @@ dependencies = [
     # Parquet export (pandas' engine) and the polars bridge.
     "pyarrow>=15.0",
     # Shared plumbing (logging, retries, throttle, frames, SDMX parsing, CLI).
-    "wrapkit>=0.10,<0.11",
+    "wrapkit>=0.11,<0.12",
 ]
 
 [project.optional-dependencies]
