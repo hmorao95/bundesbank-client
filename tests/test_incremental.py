@@ -7,6 +7,7 @@ from typing import cast  # For a deliberately bad look-back
 
 import pandas as pd  # For reading back the CSV
 import pytest  # For raises checks
+from wrapkit.incremental import SchemaChangeError  # For the column-change error
 
 from bundesbank import incremental  # For the look-back helper
 from bundesbank.client import Bundesbank  # For the client fixture's type
@@ -72,6 +73,19 @@ def test_update_csv_wrong_shape(client: Bundesbank, tmp_path: Path) -> None:
         client.update_csv(path, "BBEX3", MONTHLY)
     with pytest.raises(ValueError, match="not wide"):
         client.update_csv(path, "BBEX3", MONTHLY, wide=True)
+
+
+def test_update_csv_other_columns(client: Bundesbank, tmp_path: Path) -> None:
+    """This function checks that a stored CSV with other columns raises and is left as it is."""
+    path = tmp_path / "fx.csv"
+    client.update_csv(path, "BBEX3", MONTHLY)
+    stored = pd.read_csv(path)
+    stored["note"] = "x"
+    stored.to_csv(path, index=False)
+    written = path.read_bytes()
+    with pytest.raises(SchemaChangeError, match="note"):
+        client.update_csv(path, "BBEX3", MONTHLY)
+    assert path.read_bytes() == written
 
 
 def test_lookback_validation(tmp_path: Path) -> None:

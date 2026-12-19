@@ -1085,8 +1085,11 @@ class Bundesbank(BaseClient):
         the key (series key and date; in the tidy shape the dimensions and
         date): new rows are appended, changed values overwrite stale ones,
         and stored history is kept. An unchanged file is left untouched. An
-        explicit ``start`` replaces the look-back. Use the same key and
-        filters on every run.
+        explicit ``start`` replaces the look-back. The update is wrapkit's
+        ``update_frame``: the file is sorted by the key from the first run on
+        and has the same bytes on every run. Use the same key, filters and
+        shape on every run: a stored file with other columns raises
+        ``wrapkit.incremental.SchemaChangeError``.
 
         Args:
             path (str | Path): CSV to create or update in place.
@@ -1110,11 +1113,7 @@ class Bundesbank(BaseClient):
             options["start"] = _lookback_start(path, lookback_days, tidy=tidy)
         long = self.data(flow, key, **options)
         fresh = _to_tidy(long) if tidy else long
-        if not stored:
-            if fresh.empty:
-                _log.info("Nothing to write to %s", path)
-                return fresh
-            write_frame(fresh, path, "csv")
-            _log.info("Created %s with %d rows", path, len(fresh))
+        if fresh.empty and not stored:
+            _log.info("Nothing to write to %s", path)
             return fresh
         return _apply_update(path, fresh, tidy=tidy)

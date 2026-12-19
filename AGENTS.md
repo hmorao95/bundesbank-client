@@ -31,7 +31,8 @@ Layout:
   - `periods.py`: `parse_period` and the day bounds (`_bounds`).
   - `sdmx_data.py`: the CSV quirk (`_comma_csv`), the long, wide and tidy
     frames (`_long`, `_to_tidy`, `_shaped`) and the column names.
-  - `incremental.py`: the look-back start and the upsert behind `update_csv`.
+  - `incremental.py`: the look-back start and the shape check around
+    `wrapkit.incremental.update_frame`, which `update_csv` runs on.
 - `tests/`: network-mocked pytest suite, one `test_<module>.py` per module,
   plus `test_live.py` (one test marked `live`). `fakes.py` holds the fake
   service and session; `conftest.py` the shared fixtures.
