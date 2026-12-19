@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- `update_csv()` runs on wrapkit's shared update, `update_frame`, instead of
+  chaining `read_existing`, `select_new`, `upsert` and `write_frame` itself.
+  What it adds, keeps and returns is unchanged, and so are the look-back
+  window, the empty-pull handling and the check that a stored file has the
+  shape asked for, but:
+  - the file is sorted by the key (series key and date; in the tidy shape the
+    dimensions and date) from the first run on; the first run used to keep
+    the fetched order;
+  - a stored file with other columns (other attribute columns, or columns
+    added by hand) raises
+    `wrapkit.incremental.SchemaChangeError` and is left as it is, instead of
+    being merged into a file with mixed rows.
 - Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`). Nothing changes for users of this package: 0.11 adds a
   shared update engine (`wrapkit.incremental.update_frame`) that a later release may use.
 - Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client

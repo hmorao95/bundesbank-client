@@ -205,6 +205,10 @@ With the extra installed (`bundesbank-client[polars]`), `as_polars=True` on
   yourself, or a larger `lookback_days` for older revisions.
 - Rows are upserted on the series key and date (in the tidy shape, the
   dimensions and date). A file with nothing to change is left untouched.
+- The update is wrapkit's `update_frame`: the file is sorted by that key from
+  the first run on and has the same bytes on every run, and a stored file with
+  other columns raises `wrapkit.incremental.SchemaChangeError` instead of
+  mixing rows.
 
 It returns only the new or revised rows. Use the same key and filters on
 every run. `new_observations(existing, flow, key, ...)` returns that delta
