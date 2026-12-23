@@ -207,8 +207,12 @@ With the extra installed (`bundesbank-client[polars]`), `as_polars=True` on
   dimensions and date). A file with nothing to change is left untouched.
 - The update is wrapkit's `update_frame`: the file is sorted by that key from
   the first run on and has the same bytes on every run, and a stored file with
-  other columns raises `wrapkit.incremental.SchemaChangeError` instead of
-  mixing rows.
+  other columns (another language, a column added by hand) raises
+  `wrapkit.incremental.SchemaChangeError` instead of mixing rows.
+- The service sends an attribute column only when an observation in the answer
+  uses it: `obs_status` is absent when nothing is flagged. In the long shape
+  the file keeps every attribute column it ever had, and a row whose answer
+  came without the column has an empty field there.
 
 It returns only the new or revised rows. Use the same key and filters on
 every run. `new_observations(existing, flow, key, ...)` returns that delta

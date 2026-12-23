@@ -86,9 +86,11 @@ from bundesbank.incremental import (
     _apply_update,  # For merging fresh rows into the CSV
     _checked,  # For checking a stored extract's shape
     _key_value,  # For an extract's key and value columns
+    _left_out,  # For attribute columns only one side has
     _lookback_start,  # For where the look-back re-fetch starts
     _no_wide,  # For refusing the wide shape in updates
     _numeric,  # For the value columns read as numbers
+    _with_blank,  # For adding an attribute column without values
 )
 from bundesbank.keys import (
     AGENCY,  # For the agency in metadata paths
@@ -1061,6 +1063,11 @@ class Bundesbank(BaseClient):
                 else existing
             )
             _checked(prior, source, tidy=tidy)
+        if not tidy and (left_out := _left_out(prior, fresh)):
+            # An attribute that only one side has is missing on the other.
+            fresh = _with_blank(fresh, left_out[0])
+            prior = _with_blank(prior, left_out[1])
+            keys, values = _key_value(fresh, tidy=tidy)
         new = select_new(
             fresh, prior, keys, values, include_revisions=include_revisions
         )
@@ -1087,9 +1094,11 @@ class Bundesbank(BaseClient):
         and stored history is kept. An unchanged file is left untouched. An
         explicit ``start`` replaces the look-back. The update is wrapkit's
         ``update_frame``: the file is sorted by the key from the first run on
-        and has the same bytes on every run. Use the same key, filters and
-        shape on every run: a stored file with other columns raises
-        ``wrapkit.incremental.SchemaChangeError``.
+        and has the same bytes on every run. Use the same key, filters,
+        language and shape on every run: a stored file with other columns
+        raises ``wrapkit.incremental.SchemaChangeError``. The attribute
+        columns the service leaves out when no fetched observation uses them
+        (``obs_status``) do not count: those rows get a missing value.
 
         Args:
             path (str | Path): CSV to create or update in place.

@@ -88,6 +88,118 @@ def test_update_csv_other_columns(client: Bundesbank, tmp_path: Path) -> None:
     assert path.read_bytes() == written
 
 
+# A long monthly answer without the attribute columns, and one row of it.
+_HEAD = (
+    "DATAFLOW,BBK_STD_FREQ,BBK_STD_CURRENCY,TIME_PERIOD,OBS_VALUE,TIME_FORMAT,"
+    "BBK_UNIT,BBK_TITLE_ENG"
+)
+_ROW = "BBK:BBEX3(1.0),M,USD,{period},{value},P1M,USD,Test rate"
+
+
+def _answer(
+    monkeypatch: pytest.MonkeyPatch, *rows: tuple[str, str, str], head: str = _HEAD
+) -> None:
+    """
+    This function sets the service's next answer, with OBS_STATUS only when a row has one.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Replaces the client's request.
+        *rows (tuple[str, str, str]): Period, value and status of each row.
+        head (str): The header without ``OBS_STATUS``.
+    """
+    flagged = any(status for _, _, status in rows)
+    lines = [head + ",OBS_STATUS" * flagged]
+    lines += [
+        _ROW.format(period=period, value=value) + f",{status}" * flagged
+        for period, value, status in rows
+    ]
+    text = "\n".join(lines) + "\n"
+    monkeypatch.setattr(Bundesbank, "_request", lambda *_args, **_kwargs: text)
+
+
+def _stored(path: Path) -> list[tuple[str, ...]]:
+    """This function reads period, value and status of a stored extract as text."""
+    frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    columns = ["time_period", "obs_value", "obs_status"]
+    return list(frame[columns].itertuples(index=False, name=None))
+
+
+def test_update_csv_window_without_status(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that a window without flags updates a file that has some, and keeps them."""
+    path = tmp_path / "fx.csv"
+    client = Bundesbank()
+    _answer(monkeypatch, ("2020-01", ".", "K"), ("2026-10", "1.1", ""))
+    client.update_csv(path, "BBEX3", "M.USD")
+    _answer(monkeypatch, ("2026-10", "1.1", ""), ("2026-11", "1.2", ""))
+    delta = client.update_csv(path, "BBEX3", "M.USD")
+    assert delta["time_period"].tolist() == ["2026-11"]
+    assert _stored(path) == [
+        ("2020-01", "", "K"),
+        ("2026-10", "1.1", ""),
+        ("2026-11", "1.2", ""),
+    ]
+    written = path.read_bytes()
+    assert client.update_csv(path, "BBEX3", "M.USD").empty
+    assert path.read_bytes() == written
+
+
+def test_update_csv_window_with_first_status(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that the first flag adds a column to a file without one."""
+    path = tmp_path / "fx.csv"
+    client = Bundesbank()
+    _answer(monkeypatch, ("2020-01", "1.0", ""), ("2026-10", "1.1", ""))
+    client.update_csv(path, "BBEX3", "M.USD")
+    prior = pd.read_csv(path)
+    _answer(monkeypatch, ("2026-10", "1.1", "P"), ("2026-11", ".", "K"))
+    new = client.new_observations(prior, "BBEX3", "M.USD")
+    delta = client.update_csv(path, "BBEX3", "M.USD")
+    assert new["time_period"].tolist() == ["2026-10", "2026-11"]
+    assert delta["time_period"].tolist() == ["2026-10", "2026-11"]
+    assert _stored(path) == [
+        ("2020-01", "1.0", ""),
+        ("2026-10", "1.1", "P"),
+        ("2026-11", "", "K"),
+    ]
+
+
+def test_update_csv_withdrawn_status(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that a flag the source withdrew is a revision, though its column is gone."""
+    path = tmp_path / "fx.csv"
+    client = Bundesbank()
+    _answer(monkeypatch, ("2020-01", ".", "K"), ("2026-10", "1.1", "P"))
+    client.update_csv(path, "BBEX3", "M.USD")
+    _answer(monkeypatch, ("2026-10", "1.1", ""))
+    new = client.new_observations(path, "BBEX3", "M.USD")
+    assert new["time_period"].tolist() == ["2026-10"]
+    assert len(client.update_csv(path, "BBEX3", "M.USD")) == 1
+    assert _stored(path) == [("2020-01", "", "K"), ("2026-10", "1.1", "")]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("BBK_TITLE_ENG", "BBK_TITLE"), ("BBK_STD_CURRENCY", "BBK_STD_AREA")],
+)
+def test_update_csv_changed_query(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, old: str, new: str
+) -> None:
+    """This function checks that another language or dimension still raises and keeps the file."""
+    path = tmp_path / "fx.csv"
+    client = Bundesbank()
+    _answer(monkeypatch, ("2026-10", "1.1", "P"))
+    client.update_csv(path, "BBEX3", "M.USD")
+    written = path.read_bytes()
+    _answer(monkeypatch, ("2026-10", "1.1", ""), head=_HEAD.replace(old, new))
+    with pytest.raises(SchemaChangeError, match=new.lower()):
+        client.update_csv(path, "BBEX3", "M.USD")
+    assert path.read_bytes() == written
+
+
 def test_lookback_validation(tmp_path: Path) -> None:
     """This function checks that the look-back is validated and missing dates give no start."""
     path = tmp_path / "x.csv"
