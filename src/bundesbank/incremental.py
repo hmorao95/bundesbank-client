@@ -3,8 +3,9 @@ This module handles incremental CSV updates: the look-back window and the upsert
 
 The update itself (reading the stored extract, picking new and revised rows,
 the upsert and the write) is :func:`wrapkit.incremental.update_frame`; the
-look-back start and the checks on a stored extract's shape stay here. No HTTP: the client fetches,
-these helpers merge.
+look-back start, the checks on a stored extract's shape and the attribute
+columns an answer leaves out stay here. No HTTP: the client fetches, these
+helpers merge.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -33,6 +34,15 @@ if TYPE_CHECKING:
 
 # The tidy shape's compared columns.
 _TIDY_VALUES = ("value", "unit")
+
+# Names of the service's attribute columns. A stored column named otherwise was
+# added by hand.
+_ATTRIBUTE_PREFIXES = ("bbk_", "obs_")
+_TIME_FORMAT = "time_format"
+
+# The end of a text attribute's name in an English answer (bbk_title_eng);
+# the German one has no ending (bbk_title).
+_ENGLISH = "_eng"
 
 # Days re-fetched before the earliest last stored date on an update.
 _LOOKBACK_DAYS = 730
@@ -86,9 +96,11 @@ def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFram
 
     Rows are keyed and compared as :func:`_key_value` says and sorted by the
     key; the file is written with the same bytes on every run, and only when
-    it is new or something changed. A stored file of the other shape raises
-    the ``ValueError`` of :func:`_checked`; one with other columns raises
-    ``wrapkit.incremental.SchemaChangeError``.
+    it is new or something changed. In the long shape, attribute columns that
+    only the file or only the answer has are filled with missing values (see
+    :func:`_left_out`). A stored file of the other shape raises the
+    ``ValueError`` of :func:`_checked`; one whose columns differ otherwise
+    raises ``wrapkit.incremental.SchemaChangeError``.
 
     Args:
         path (Path): The CSV; a missing or empty one is created.
@@ -102,11 +114,21 @@ def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFram
     if fresh.empty:
         _log.info("%s is already up to date", path)
         return fresh
+    left_out = None
     if path.exists() and path.stat().st_size > 0:
-        _checked(pd.read_csv(path, nrows=0), path, tidy=tidy)
+        # One row, because the dimensions of an empty frame are not known.
+        prior = _checked(pd.read_csv(path, nrows=1, dtype=str), path, tidy=tidy)
+        left_out = None if tidy else _left_out(prior, fresh)
+    if left_out:
+        fresh = _with_blank(fresh, left_out[0])
     keys, values = _key_value(fresh, tidy=tidy)
     result = update_frame(
-        path, fresh, keys, value_cols=values, number_cols=_numeric(values)
+        path,
+        fresh,
+        keys,
+        value_cols=values,
+        number_cols=_numeric(values),
+        allow_schema_change=left_out is not None,
     )
     if result.created:
         _log.info("Created %s with %d rows", path, result.rows)
@@ -118,6 +140,58 @@ def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFram
             len(result.changes), path, result.rows,
         )  # fmt: skip
     return result.changes
+
+
+def _left_out(
+    prior: pd.DataFrame, fresh: pd.DataFrame
+) -> tuple[list[str], list[str]] | None:
+    """
+    This function lists the attribute columns that only one of two long frames has.
+
+    The service sends a column only for the attributes the answer uses: there
+    is no ``obs_status`` when no observation in it is flagged. The same query
+    can therefore give other columns for other dates, and a column left out
+    means that no row of that answer has the attribute.
+
+    Args:
+        prior (pd.DataFrame): The stored rows (at least one).
+        fresh (pd.DataFrame): The fetched observations.
+
+    Returns:
+        tuple[list[str], list[str]] | None: The columns to add to ``fresh``
+        and those to add to ``prior``; ``None`` when the frames differ in
+        something else: a dimension, a stored column that is no attribute of
+        the service, or the language of the text attributes.
+    """
+    lost = [c for c in prior.columns if c not in fresh.columns]
+    gained = [c for c in fresh.columns if c not in prior.columns]
+    fixed = {
+        _KEY, _PERIOD, _DATE, _VALUE,
+        *sdmx.dimension_columns(prior), *sdmx.dimension_columns(fresh),
+    }  # fmt: skip
+    if not fixed.isdisjoint([*lost, *gained]):
+        return None
+    if any(not c.startswith(_ATTRIBUTE_PREFIXES) and c != _TIME_FORMAT for c in lost):
+        return None
+    # Text attributes in the other language would replace the stored texts.
+    if any(c + _ENGLISH in gained or c.removesuffix(_ENGLISH) in gained for c in lost):
+        return None
+    return lost, gained
+
+
+def _with_blank(frame: pd.DataFrame, columns: Sequence[str]) -> pd.DataFrame:
+    """
+    This function adds text columns without values to a frame.
+
+    Args:
+        frame (pd.DataFrame): The frame.
+        columns (Sequence[str]): The columns to add, at the end.
+
+    Returns:
+        pd.DataFrame: A copy with the columns, every value missing.
+    """
+    blank = pd.Series(pd.NA, index=frame.index, dtype="string")
+    return frame.assign(**dict.fromkeys(columns, blank))
 
 
 def _no_wide(kwargs: Mapping[str, Any]) -> None:

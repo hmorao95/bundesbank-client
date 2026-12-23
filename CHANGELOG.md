@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- `update_csv()` in the long shape (the default) raised
+  `wrapkit.incremental.SchemaChangeError` for an unchanged query, and the file
+  could not be updated any more. The service leaves out an attribute column,
+  such as `obs_status`, when no observation in the answer uses it, so the
+  look-back window and the stored file could have different columns. Such a
+  column is now added to the side that lacks it, with empty fields. Stored
+  rows outside the window keep their attributes; a row fetched again without
+  an attribute it had loses it, as when the source withdraws a flag. A changed
+  dimension, another language and a column added by hand still raise. Run the
+  update again; nothing in the file needs repair.
+- `new_observations()` compares such a column too, so a flag that is the only
+  change to an observation is reported as a revision.
+
 ### Changed
 
 - `update_csv()` runs on wrapkit's shared update, `update_frame`, instead of

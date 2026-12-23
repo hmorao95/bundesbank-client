@@ -162,7 +162,10 @@ requests, a few seconds apart.
     `DATAFLOW` (`BBK:BBEX3(1.0)`), the dimensions, `TIME_PERIOD`,
     `OBS_VALUE`, then the attributes the series carry (`TIME_FORMAT`,
     `BBK_DECIMALS`, `BBK_ID`, `BBK_UNIT`, `BBK_UNIT_MULT`, `BBK_TITLE`, ...,
-    `BBK_DIFF`), no label columns.
+    `BBK_DIFF`), no label columns. An attribute no row of the answer uses has
+    no column: `BBEX3/D.USD.EUR.BB.AC.000` had `OBS_STATUS` for 11-14 December
+    2026 (a weekend, value `.`, status `K`) and not for 15-16 December (live,
+    2026-12-23). `incremental._left_out` evens this out in updates.
   - **The separator depends on the language.** Without `lang` (German) the
     fields are separated by `;`; with `lang=en` by `,` and the text
     attributes switch to their English ids (`BBK_TITLE_ENG`,
