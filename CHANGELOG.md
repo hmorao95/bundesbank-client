@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Fixed
 
 - `update_csv()` in the long shape (the default) raised
@@ -130,6 +132,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Network-mocked test suite on synthetic fixtures, one opt-in live test,
   Sphinx docs.
 
-[Unreleased]: https://github.com/hmorao95/bundesbank-client/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hmorao95/bundesbank-client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hmorao95/bundesbank-client/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/bundesbank-client/compare/4d72d5c77a25...v0.2.0
 [0.1.0]: https://github.com/hmorao95/bundesbank-client/tree/4d72d5c77a25
