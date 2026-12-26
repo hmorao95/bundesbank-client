@@ -28,7 +28,8 @@ Layout:
     `RateLimitError`.
   - `keys.py`: `AGENCY`, `KeySpec`, `split_series_id`, dataflow references
     (`_flow_id`) and the code checks against a structure.
-  - `periods.py`: `parse_period` and the day bounds (`_bounds`).
+  - `periods.py`: `parse_period`, the day bounds (`_bounds`) and whether a query
+    takes both (`_takes_both_bounds`).
   - `sdmx_data.py`: the CSV quirk (`_comma_csv`), the long, wide and tidy
     frames (`_long`, `_to_tidy`, `_shaped`) and the column names.
   - `incremental.py`: the look-back start, the series whose history a window
@@ -64,7 +65,8 @@ a User-Agent of its own) and overrides two documented hooks: `_check`
 
 What stays here: the request choke point and error handling (`client.py`),
 the Bundesbank's CSV quirk (`sdmx_data._comma_csv`), day bounds
-(`periods._bounds`), series ids (`keys.split_series_id`), the tidy unit from
+(`periods._bounds`, and `sdmx_data._until` for an end that cannot be sent),
+series ids (`keys.split_series_id`), the tidy unit from
 `BBK_UNIT`/`BBK_UNIT_MULT` or `UNIT`/`UNIT_MULT` (`sdmx_data._to_tidy`),
 `availability`, the look-back update (`incremental.py`) and the CLI (`cli.py`).
 
@@ -182,8 +184,15 @@ requests, a few seconds apart.
   - `startPeriod`/`endPeriod` **must not be coarser than the series'
     frequency**: `startPeriod=2030` or `2026-12` on a daily series is 400
     "Period restriction ... does not match frequency D". A day works for a
-    monthly series. `_bounds` therefore always sends days (period start,
+    monthly series. `_bounds` therefore always gives days (period start,
     period end).
+  - **Both bounds as days are HTTP 500 for a quarterly series** (live,
+    2026-12-25, twice: `BBEE1/Q.DE.AAA.XY0AAA.R.AADTB.M00` with `2019-10-01` and
+    `2020-06-30`; once for a weekly series). Either day alone works, and so do
+    both as quarters (`2019-Q4`, `2020-Q2`); the weekly form was not tried.
+    Daily and monthly series take both days. `_takes_both_bounds` decides, and
+    `_until` applies the end to the answer. Not known: annual and half-yearly
+    series, and keys that leave the frequency open.
   - `firstNObservations` and `lastNObservations` work, also together
     (`=1&=1` gives each series' first and last observation: `availability`).
   - The real-time dataflow `BBKRT` has one series per publication date: release

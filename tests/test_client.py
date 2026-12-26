@@ -308,6 +308,80 @@ def test_data_all_and_no_match(client: Bundesbank, service: FakeService) -> None
     ]
 
 
+@pytest.fixture
+def quarters(monkeypatch: pytest.MonkeyPatch) -> RowService:
+    """This function returns a service with quarterly, weekly and monthly series of 2019 and 2020."""
+    rows = RowService("BBEE1", ["BBK_STD_FREQ", "BBK_STD_AREA"])
+    labels = [f"{year}-Q{n}" for year in (2019, 2020) for n in range(1, 5)]
+    rows.publish("Q.DE", labels)
+    rows.publish("Q.FR", labels[2:])
+    rows.publish("W.DE", [f"2020-W{n:02}" for n in range(1, 11)])
+    rows.publish("M.DE", [f"2020-{n:02}" for n in range(1, 13)])
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda _self, path, params=(), **_: rows.request(path, params),
+    )
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("key", "start", "end", "labels"),
+    [
+        ("Q.DE", "2019-Q4", "2020-Q2", ["2019-Q4", "2020-Q1", "2020-Q2"]),
+        ("Q.DE", "2020", "2020-05", ["2020-Q1", "2020-Q2"]),
+        ("W.DE", "2020-W02", "2020-W03", ["2020-W02", "2020-W03"]),
+        ("Q+M.DE", "2020-10", "2020-11", ["2020-10", "2020-11", "2020-Q4"]),
+    ],
+)
+def test_data_both_bounds_of_a_quarterly_series(
+    quarters: RowService, key: str, start: str, end: str, labels: list[str]
+) -> None:
+    """This function checks that the end is applied to the answer when the service refuses both bounds."""
+    frame = Bundesbank().data("BBEE1", key, start=start, end=end)
+    assert frame["time_period"].tolist() == labels
+    assert "startPeriod" in quarters.calls[-1][1]
+    assert "endPeriod" not in quarters.calls[-1][1]
+    assert (
+        Bundesbank()
+        .data("BBEE1", "Q.DE", start="2017", end="2018")
+        .equals(Bundesbank().data("BBEE1", "Q.XX"))
+    )
+
+
+@pytest.mark.parametrize(
+    ("counts", "german", "french"),
+    [
+        ({"last_n": 2}, ["2020-Q1", "2020-Q2"], ["2020-Q1", "2020-Q2"]),
+        ({"first_n": 1}, ["2019-Q2"], ["2019-Q3"]),
+        ({"first_n": 1, "last_n": 1}, ["2019-Q2", "2020-Q2"], ["2019-Q3", "2020-Q2"]),
+    ],
+)
+def test_data_both_bounds_with_counts(
+    quarters: RowService, counts: dict[str, int], german: list[str], french: list[str]
+) -> None:
+    """This function checks that first_n and last_n count the observations between both bounds of each series."""
+    frame = Bundesbank().data(
+        "BBEE1", "Q.DE+FR", start="2019-Q2", end="2020-Q2",
+        first_n=counts.get("first_n"), last_n=counts.get("last_n"),
+    )  # fmt: skip
+    found = frame.groupby("key")["time_period"].agg(list).to_dict()
+    assert found == {"Q.DE": german, "Q.FR": french}
+    assert set(quarters.calls[-1][1]) == {"lang", "startPeriod"}
+
+
+@pytest.mark.parametrize("key", ["M.DE", "D+M.DE", ".DE", None])
+def test_data_both_bounds_are_sent(quarters: RowService, key: str | None) -> None:
+    """This function checks that a query for daily or monthly series, or for an open frequency, sends both bounds."""
+    Bundesbank().data("BBEE1", key, start="2020-02", end="2020-03", last_n=1)
+    assert quarters.calls[-1][1] == {
+        "lang": "en",
+        "startPeriod": "2020-02-01",
+        "endPeriod": "2020-03-31",
+        "lastNObservations": "1",
+    }
+
+
 def test_data_bad_key(client: Bundesbank) -> None:
     """This function checks that a malformed key is an error."""
     with pytest.raises(ValueError, match="not a series key"):

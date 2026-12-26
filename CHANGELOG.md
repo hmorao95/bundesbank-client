@@ -59,6 +59,13 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   ```
 
   Or delete the file and fetch it again.
+- Quarterly and weekly series can be asked for with both `start` and `end`. The
+  Bundesbank answers HTTP 500 when both bounds are days, which is what the
+  client sends, though it takes either alone (seen on 25 December 2026, twice
+  for a quarterly series and once for a weekly one). When the key names a
+  frequency other than daily and monthly, only the start goes out now, and the
+  end, `first_n` and `last_n` are applied to the answer. A key that leaves the
+  frequency open still sends both. The call used to fail, so no file is wrong.
 - The tidy shape and `availability()` have the unit of the real-time dataflow
   `BBKRT`, and the command line prints it. That dataflow calls it `UNIT` and
   `UNIT_MULT`, not `BBK_UNIT` and `BBK_UNIT_MULT`, so the unit was missing in

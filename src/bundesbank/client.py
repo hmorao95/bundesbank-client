@@ -34,7 +34,7 @@ SDMX parsing (dataflow lists, structure messages, SDMX-CSV, the wide and tidy
 reshapes) comes from :mod:`wrapkit.sdmx`. What is the Bundesbank's own stays
 here: its SDMX-CSV uses ``;`` between fields when the answer is in German
 (:func:`_comma_csv`), its period bounds must match a series' frequency
-(:func:`_bounds` sends days), its unit attributes are ``BBK_UNIT`` and
+(:func:`_bounds` gives days), its unit attributes are ``BBK_UNIT`` and
 ``BBK_UNIT_MULT`` (``UNIT`` and ``UNIT_MULT`` in the real-time dataflow), and
 its errors are small JSON documents.
 
@@ -106,7 +106,10 @@ from bundesbank.keys import (
     _flow_id,  # For checking dataflow references
     split_series_id,  # For splitting series ids
 )
-from bundesbank.periods import _bounds  # For the period bounds sent
+from bundesbank.periods import (
+    _bounds,  # For the period bounds sent
+    _takes_both_bounds,  # For whether both can be sent
+)
 from bundesbank.sdmx_data import (
     _DATE,  # For the date column
     _DIST,  # For the polars install hint
@@ -122,6 +125,7 @@ from bundesbank.sdmx_data import (
     _long,  # For the typed long frame
     _shaped,  # For reshaping as asked
     _to_tidy,  # For the tidy shape
+    _until,  # For applying an end that cannot be sent
 )
 
 if TYPE_CHECKING:
@@ -661,12 +665,15 @@ class Bundesbank(BaseClient):
         firsts, lasts = _count(first_n, "first_n"), _count(last_n, "last_n")
         fid = _flow_id(flow).upper()  # the ids are upper case; the service ignores case
         text_key = self._key(flow, key)
+        # An end that cannot be sent is applied to the answer, and with it the
+        # counts, which are of the observations between the bounds.
+        cut = hi if lo and hi and not _takes_both_bounds(text_key) else None
         params = [("lang", self.lang)]
         for name, value in (
             ("startPeriod", lo),
-            ("endPeriod", hi),
-            ("firstNObservations", firsts),
-            ("lastNObservations", lasts),
+            ("endPeriod", None if cut else hi),
+            ("firstNObservations", None if cut else firsts),
+            ("lastNObservations", None if cut else lasts),
         ):
             if value is not None:
                 params.append((name, value))
@@ -675,7 +682,7 @@ class Bundesbank(BaseClient):
         )
         frame = _long(body)
         _log.info("%s/%s: fetched %d rows", fid, text_key, len(frame))
-        return frame
+        return _until(frame, cut, first_n, last_n) if cut and len(frame) else frame
 
     @overload
     def data(
@@ -741,6 +748,10 @@ class Bundesbank(BaseClient):
         A query that matches nothing (HTTP 404) returns an empty frame. Both
         period bounds are inclusive; a coarser label covers its whole period
         (``end="2024"`` includes 2024-12-31), whatever the series' frequency.
+        The service fails when a quarterly or weekly query has both bounds:
+        for a key that names a frequency other than daily and monthly, only
+        the start is sent and the end is applied to the answer, which keeps
+        the periods that begin on or before it.
 
         Args:
             flow (str): The dataflow, ``BBEX3`` (or ``BBK,BBEX3``).

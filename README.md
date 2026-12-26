@@ -148,8 +148,15 @@ label.
 inclusive, and a coarser label covers its whole period: `end="2025"` includes
 2025-12-31. The service itself refuses a bound coarser than a series'
 frequency (`startPeriod=2024` on a daily series is an error), so the client
-always sends days: `start="2024"` goes out as `2024-01-01`, `end="2024"` as
+sends days: `start="2024"` goes out as `2024-01-01`, `end="2024"` as
 `2024-12-31`. `parse_period(label)` converts a label on its own.
+
+The service fails (HTTP 500) when a quarterly or weekly query has both bounds as
+days. If you give both and the key names a frequency other than daily and
+monthly (`Q.DE...`), the client sends the start only and applies the end to the
+answer: a quarter or a week is kept when it begins on or before the end. A key
+that leaves the frequency open goes out with both bounds; should that fail, name
+the frequency in the key.
 
 ### Units
 

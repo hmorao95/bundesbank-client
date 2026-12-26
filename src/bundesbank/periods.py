@@ -2,8 +2,10 @@
 This module handles period labels and the period bounds sent to the service.
 
 The service refuses a bound coarser than a series' frequency, so
-:func:`_bounds` always sends days (the period's first day, the period's
-last day). Period labels are parsed by :mod:`wrapkit.sdmx`.
+:func:`_bounds` always gives days (the period's first day, the period's
+last day). It takes both together for daily and monthly series only
+(:func:`_takes_both_bounds`). Period labels are parsed by
+:mod:`wrapkit.sdmx`.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -18,6 +20,10 @@ if TYPE_CHECKING:
     import datetime as dt  # For date bounds in annotations
 
 __all__ = ["parse_period"]
+
+# The first part of keys whose queries go out with a start and an end: daily
+# and monthly series, or any frequency (an empty part, or "all").
+_BOTH_BOUNDS = frozenset({"D", "M", "", "ALL"})
 
 
 def parse_period(label: str) -> pd.Timestamp:
@@ -38,6 +44,24 @@ def parse_period(label: str) -> pd.Timestamp:
         ValueError: If ``label`` is not a period label.
     """  # ruff: ignore[extraneous-docstring-exception] - raised by wrapkit.sdmx.parse_period
     return sdmx.parse_period(label)
+
+
+def _takes_both_bounds(key: str) -> bool:
+    """
+    This function tells whether a query for a key can have a start and an end.
+
+    The service answers HTTP 500 to a quarterly query whose bounds are both
+    days (seen for a weekly one too), though it takes either of them alone.
+    Daily and monthly queries take both.
+
+    Args:
+        key (str): The key; its first part is the frequency.
+
+    Returns:
+        bool: False when the key names a frequency other than daily and
+        monthly.
+    """
+    return set(key.partition(".")[0].upper().split("+")) <= _BOTH_BOUNDS
 
 
 def _bounds(

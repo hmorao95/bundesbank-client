@@ -68,7 +68,9 @@ class RowService:
     This class answers data queries from made-up rows, with the key and the bounds applied.
 
     The fixtures of :class:`FakeService` are the same for every query; tests
-    of what an update asks for need a service that cuts its answer.
+    of what an update asks for need a service that cuts its answer. Like the
+    real one, it fails when a quarterly or weekly query has both bounds. It
+    ignores the counts.
     """
 
     def __init__(
@@ -97,6 +99,11 @@ class RowService:
         first = pd.Timestamp(bounds.get("startPeriod", "1700-01-01"))
         last = pd.Timestamp(bounds.get("endPeriod", "2200-01-01"))
         parts = [p.split("+") if p else None for p in asked.split(".")]
+        if {"startPeriod", "endPeriod"} <= set(bounds) and not {"Q", "W"}.isdisjoint(
+            parts[0] or []
+        ):
+            msg = f"Bundesbank API error (HTTP 500) for {path}"
+            raise BundesbankError(msg)
         lines = [
             f"BBK:{flow}(1.0),{key.replace('.', ',')},{period},{cells}"
             for (key, period), cells in sorted(self.rows.items())

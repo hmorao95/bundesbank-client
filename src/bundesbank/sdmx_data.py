@@ -14,6 +14,7 @@ import csv  # For re-writing ";"-separated SDMX-CSV
 import io  # For reading and writing CSV text
 from typing import TYPE_CHECKING  # For type-only imports
 
+import pandas as pd  # For applying an end to an answer
 from wrapkit import sdmx  # For the column names and the typed frame
 from wrapkit.frames import as_polars as _to_polars  # For the polars conversion
 
@@ -21,7 +22,6 @@ from bundesbank.exceptions import BundesbankError  # For the error on a bad answ
 
 if TYPE_CHECKING:
     # Imported only for type checking; used purely in annotations.
-    import pandas as pd  # For the frame types in annotations
     import polars as pl  # For the polars return type
 
 # Distribution name, for the polars install hint.
@@ -89,6 +89,32 @@ def _long(text: str) -> pd.DataFrame:
     """
     frame, _ = sdmx.typed_frame(_comma_csv(text), source=_SOURCE, error=BundesbankError)
     return frame
+
+
+def _until(
+    frame: pd.DataFrame, end: str, first_n: int | None, last_n: int | None
+) -> pd.DataFrame:
+    """
+    This function applies an end and the observation counts to an answer that was asked for without them.
+
+    Args:
+        frame (pd.DataFrame): The typed long frame, sorted by key then date.
+        end (str): The last day; a period that begins later is dropped.
+        first_n (int | None): At most this many observations per series, from
+            the first.
+        last_n (int | None): At most this many, from the latest up to ``end``.
+
+    Returns:
+        pd.DataFrame: The rows (empty, without columns, when there are none).
+    """
+    kept = frame[~(frame[_DATE] > pd.Timestamp(end))]
+    if first_n is not None or last_n is not None:
+        series = kept.groupby(_KEY, sort=False)
+        kept = kept[
+            (series.cumcount() < (first_n or 0))
+            | (series.cumcount(ascending=False) < (last_n or 0))
+        ]
+    return pd.DataFrame() if kept.empty else kept.reset_index(drop=True)
 
 
 def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
