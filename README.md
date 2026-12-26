@@ -71,6 +71,9 @@ uv run bundesbank dataflows --search exchange
 
 # The daily euro reference rate against the dollar since 2024, saved to outputs/
 uv run bundesbank series BBEX3.D.USD.EUR.BB.AC.000 --start 2024 --out usd.csv
+
+# Later: add the new and revised days to that file
+uv run bundesbank update-csv usd.csv BBEX3 D.USD.EUR.BB.AC.000
 ```
 
 A bare output filename is written into an `outputs/` folder in the current
@@ -215,6 +218,9 @@ With the extra installed (`bundesbank-client[polars]`), `as_polars=True` on
   first date as `start`.
 - Rows are upserted on the series key and date (in the tidy shape, the
   dimensions and date). A file with nothing to change is left untouched.
+- A long file saved with `series` (`bundesbank series ... --out usd.csv`) can be
+  updated too, with the dataflow and the key of its series. Its `key` column
+  keeps the full ids. A file with series of several dataflows is refused.
 - The update is wrapkit's `update_frame`: the file is sorted by that key from
   the first run on and has the same bytes on every run, and a stored file with
   other columns (another language, a column added by hand) raises

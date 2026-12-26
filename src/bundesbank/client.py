@@ -86,6 +86,7 @@ from bundesbank.incremental import (
     _apply_update,  # For merging fresh rows into the CSV
     _checked,  # For checking a stored extract's shape
     _cut_short,  # For the series a window would cut
+    _key_prefix,  # For how a stored extract spells its keys
     _key_value,  # For an extract's key and value columns
     _left_out,  # For attribute columns only one side has
     _lookback_start,  # For where the look-back re-fetch starts
@@ -1068,6 +1069,9 @@ class Bundesbank(BaseClient):
                 else existing
             )
             _checked(prior, source, tidy=tidy)
+            if not tidy:
+                prefix = _key_prefix(prior, source, _flow_id(flow).upper())
+                fresh[_KEY] = prefix + fresh[_KEY].astype(str)
         if not tidy and (left_out := _left_out(prior, fresh)):
             # An attribute that only one side has is missing on the other.
             fresh = _with_blank(fresh, left_out[0])
@@ -1108,7 +1112,9 @@ class Bundesbank(BaseClient):
         ``update_frame``: the file is sorted by the key from the first run on
         and has the same bytes on every run. Use the same key, filters,
         language and shape on every run: a stored file with other columns
-        raises ``wrapkit.incremental.SchemaChangeError``. The attribute
+        raises ``wrapkit.incremental.SchemaChangeError``. A long file saved
+        with :meth:`series` can be updated too, and keeps the full ids in
+        ``key``; one with several dataflows cannot. The attribute
         columns the service leaves out when no fetched observation uses them
         (``obs_status``) do not count: those rows get a missing value.
 
@@ -1129,17 +1135,23 @@ class Bundesbank(BaseClient):
         tidy = bool(kwargs.get("tidy"))
         _no_wide(kwargs)
         options = dict(kwargs)
-        stored = path.exists() and path.stat().st_size > 0
         chosen = options.get("start") is not None
-        if stored and not chosen:
+        if not (path.exists() and path.stat().st_size > 0):
+            fresh = self._fetch(flow, key, options)
+            if fresh.empty:
+                _log.info("Nothing to write to %s", path)
+                return fresh
+            return _apply_update(path, fresh, tidy=tidy)
+        prior = _checked(_stored_rows(path), path, tidy=tidy)
+        prefix = "" if tidy else _key_prefix(prior, path, _flow_id(flow).upper())
+        if prefix:
+            prior[_KEY] = prior[_KEY].str.removeprefix(prefix)
+        if not chosen:
             options["start"] = _lookback_start(path, lookback_days, tidy=tidy)
         fresh = self._fetch(flow, key, options)
-        if fresh.empty and not stored:
-            _log.info("Nothing to write to %s", path)
-            return fresh
-        if stored:
-            prior = _checked(_stored_rows(path), path, tidy=tidy)
-            fresh = self._completed(path, prior, flow, fresh, options, chosen=chosen)
+        fresh = self._completed(path, prior, flow, fresh, options, chosen=chosen)
+        if prefix and not fresh.empty:
+            fresh[_KEY] = prefix + fresh[_KEY].astype(str)
         return _apply_update(path, fresh, tidy=tidy)
 
     def _completed(
@@ -1157,7 +1169,8 @@ class Bundesbank(BaseClient):
 
         Args:
             path (Path): The stored CSV, for the log.
-            prior (pd.DataFrame): Its rows.
+            prior (pd.DataFrame): Its rows, with keys as :meth:`data` writes
+                them.
             flow (str): The dataflow.
             fresh (pd.DataFrame): The rows fetched for the window.
             options (Mapping[str, Any]): The :meth:`data` arguments they were

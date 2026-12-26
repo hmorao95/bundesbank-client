@@ -112,6 +112,56 @@ def _stored_rows(path: Path) -> pd.DataFrame:
     return pd.read_csv(path, dtype=str, keep_default_na=False, na_values=[""])
 
 
+def _key_prefix(prior: pd.DataFrame, source: str | Path, flow: str) -> str:
+    """
+    This function returns what the keys of a stored long extract carry before the series key.
+
+    ``series`` writes the full Bundesbank id in ``key``
+    (``BBEX3.D.USD.EUR.BB.AC.000``), ``data`` the key without the dataflow
+    (``D.USD.EUR.BB.AC.000``). Fetched rows take the spelling of the file, or
+    every one of them would count as new.
+
+    Args:
+        prior (pd.DataFrame): The stored rows.
+        source (str | Path): Their file (or a description of them).
+        flow (str): The dataflow being updated, in upper case.
+
+    Returns:
+        str: ``BBEX3.`` for full ids, an empty text otherwise.
+
+    Raises:
+        ValueError: If the extract has keys of both spellings, or full ids of
+            another dataflow.
+    """
+    dims = sdmx.dimension_columns(prior)
+    if not dims:
+        return ""
+    # A key begins with the code of the first dimension, a full id with the
+    # dataflow.
+    rows = prior[[_KEY, dims[0]]].dropna().astype(str).drop_duplicates()
+    heads = rows[_KEY].str.partition(".")[0]
+    flows = set(heads.where(heads != rows[dims[0]], ""))
+    if flows <= {""}:
+        return ""
+    if flows == {flow}:
+        return f"{flow}."
+    if flows == {flow, ""}:
+        msg = (
+            f"{source} names series with and without the dataflow in 'key': it was "
+            "saved with series() and then updated by version 0.3.0 or earlier, "
+            "which stored the last two years a second time. Delete the rows whose "
+            f"key does not begin with '{flow}.' and update again, or delete the "
+            "file and fetch it again."
+        )
+        raise ValueError(msg)
+    msg = (
+        f"{source} holds series of {', '.join(sorted(flows - {''}))}, saved with "
+        f"series(); an update keeps the series of one dataflow, here {flow}. Use "
+        "another file."
+    )
+    raise ValueError(msg)
+
+
 def _dimensions(frame: pd.DataFrame, *, tidy: bool) -> list[str]:
     """
     This function returns the dimension columns of an extract.

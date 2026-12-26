@@ -344,6 +344,79 @@ def test_update_csv_without_an_answer_for_a_new_series(
     assert len(client.update_csv(path, "BBKRT", "M")) == 683
 
 
+@pytest.fixture
+def rates(monkeypatch: pytest.MonkeyPatch) -> RowService:
+    """This function returns an exchange-rate service with two monthly currencies."""
+    service = _use(monkeypatch, RowService("BBEX3", ["BBK_STD_FREQ", "BBK_STD_AREA"]))
+    service.publish("M.US", _months("2020-01", "2026-10"))
+    service.publish("M.JP", _months("2020-01", "2026-10"))
+    return service
+
+
+def _saved(path: Path, *ids: str) -> pd.DataFrame:
+    """This function saves series fetched by their Bundesbank ids and returns the rows."""
+    frame = Bundesbank().series(ids)
+    frame.to_csv(path, index=False)
+    return frame
+
+
+def test_update_csv_of_a_file_saved_with_series(
+    rates: RowService, tmp_path: Path
+) -> None:
+    """This function checks that a file with full series ids is updated in that spelling, without a second set of rows."""
+    path, client = tmp_path / "fx.csv", Bundesbank()
+    saved = _saved(path, "BBEX3.M.US")
+    assert client.new_observations(path, "bbex3", "M.US").empty
+    assert client.update_csv(path, "bbex3", "M.US").empty
+    rates.publish("M.US", ["2026-11"])
+    new = client.new_observations(saved, "BBEX3", "M.US")
+    delta = client.update_csv(path, "BBEX3", "M.US+JP")
+    assert new["key"].tolist() == ["BBEX3.M.US"]
+    assert delta["key"].value_counts().to_dict() == {"BBEX3.M.JP": 82, "BBEX3.M.US": 1}
+    assert rates.calls[-1] == ("M.JP", {"lang": "en", "startPeriod": "2020-01-01"})
+    whole = tmp_path / "whole.csv"
+    _saved(whole, "BBEX3.M.JP", "BBEX3.M.US")
+    assert path.read_bytes() == whole.read_bytes().replace(b"\r\n", b"\n")
+
+
+def test_update_csv_of_a_file_that_holds_rows_twice(
+    rates: RowService, tmp_path: Path
+) -> None:
+    """This function checks that a file with both spellings is refused before any request, and that the way out works."""
+    path, client = tmp_path / "fx.csv", Bundesbank()
+    full = _saved(path, "BBEX3.M.US")
+    # What an update by 0.3.0 left: the last two years again under the short key.
+    window = client.data("BBEX3", "M.US", start="2024-10")
+    both = pd.concat([full, window])
+    both.to_csv(path, index=False)
+    written, asked = path.read_bytes(), len(rates.calls)
+    with pytest.raises(ValueError, match="with and without the dataflow") as error:
+        client.update_csv(path, "BBEX3", "M.US")
+    assert "does not begin with 'BBEX3.'" in str(error.value)
+    assert path.read_bytes() == written
+    assert len(rates.calls) == asked
+    with pytest.raises(ValueError, match="The existing extract names series with"):
+        client.new_observations(both, "BBEX3", "M.US")
+    stored = pd.read_csv(path, dtype=str)
+    stored[stored["key"].str.startswith("BBEX3.")].to_csv(path, index=False)
+    rates.publish("M.US", ["2026-11"])
+    assert len(client.update_csv(path, "BBEX3", "M.US")) == 1
+    assert len(pd.read_csv(path)) == 83
+
+
+def test_update_csv_of_a_file_with_another_dataflow(
+    rates: RowService, tmp_path: Path
+) -> None:
+    """This function checks that a file with the full ids of another dataflow is refused before any request."""
+    path, client = tmp_path / "fx.csv", Bundesbank()
+    _saved(path, "BBEX3.M.US")
+    written, asked = path.read_bytes(), len(rates.calls)
+    with pytest.raises(ValueError, match="holds series of BBEX3, saved with series"):
+        client.update_csv(path, "BBXX9", "M.US")
+    assert path.read_bytes() == written
+    assert len(rates.calls) == asked
+
+
 def test_names_of_many_series() -> None:
     """This function checks that a log line names five series and counts the others."""
     assert incremental._names(list("abcdefg")) == "a, b, c, d, e and 2 more"

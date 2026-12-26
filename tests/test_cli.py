@@ -6,13 +6,16 @@ import sys  # For faking the arguments and streams
 from pathlib import Path  # For the temporary output paths
 
 import fire  # For running the CLI class through Fire
+import pandas as pd  # For the days published and for reading a CSV
 import pytest  # For raises checks and fixtures
 
 from bundesbank import cli  # For the CLI module under test
+from bundesbank.client import Bundesbank  # For patching the client's request
 from fakes import (
     DAILY,  # For the daily key
     MONTHLY,  # For the monthly key
     FakeService,  # For the fake service
+    RowService,  # For a service that applies the key and the bounds
 )
 
 
@@ -70,6 +73,27 @@ def test_cli_update_and_lang(service: FakeService, tmp_path: Path) -> None:
     assert text.startswith("Wrote 6 new/revised rows")
     run_cli(["data", "BBEX3", DAILY, "--lang", "de"])
     assert service.calls[-1][1][0] == ("lang", "de")
+
+
+def test_cli_series_then_update(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that a file saved by the series command is kept current by update-csv."""
+    rows = RowService("BBEX3", ["BBK_STD_FREQ", "BBK_STD_AREA"])
+    rows.publish("D.US", pd.period_range("2023-01-02", "2026-12-15", freq="D"))
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda _self, path, params=(), **_: rows.request(path, params),
+    )
+    path = tmp_path / "usd.csv"
+    run_cli(["series", "BBEX3.D.US", "--out", str(path)])
+    rows.publish("D.US", ["2026-12-16"])
+    text = run_cli(["update-csv", str(path), "BBEX3", "D.US"])
+    assert text.startswith("Wrote 1 new/revised rows")
+    stored = pd.read_csv(path)
+    assert stored["key"].unique().tolist() == ["BBEX3.D.US"]
+    assert stored["date"].is_unique
 
 
 def test_cli_bad_dims(service: FakeService) -> None:

@@ -38,6 +38,27 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   already holds the series. Run `update_csv()` once with the file's first date as
   `start` (`start="1970-01-01"`, `--start 1970-01-01`), which adds the missing
   rows, or delete the file and run the same call again.
+- A long CSV saved with `series()` (`bundesbank series ... --out usd.csv`, as in
+  the quickstart) can be kept current with `update_csv()`. `series()` writes the
+  full id in `key` (`BBEX3.D.USD.EUR.BB.AC.000`), `update_csv()` the key without
+  the dataflow, so an update stored the last two years a second time under the
+  other spelling. It now writes the spelling that the file has, and
+  `new_observations()` no longer calls every row of such a file new. A file with
+  series of several dataflows, or of another one, is refused with a `ValueError`
+  before anything is asked for. Tidy files have no `key` and were not affected.
+
+  **Files to repair:** long files that were saved with `series()` and then
+  updated with an earlier version. They hold both spellings in `key`, and
+  `update_csv()` now refuses them with a `ValueError` that names the way out.
+  Delete the rows whose key does not begin with the dataflow, then update again:
+
+  ```python
+  stored = pd.read_csv("usd.csv", dtype=str)
+  stored[stored["key"].str.startswith("BBEX3.")].to_csv("usd.csv", index=False)
+  bbk.update_csv("usd.csv", "BBEX3", "D.USD.EUR.BB.AC.000")
+  ```
+
+  Or delete the file and fetch it again.
 
 ## [0.3.0] - 2026-12-24
 

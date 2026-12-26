@@ -32,8 +32,9 @@ Layout:
   - `sdmx_data.py`: the CSV quirk (`_comma_csv`), the long, wide and tidy
     frames (`_long`, `_to_tidy`, `_shaped`) and the column names.
   - `incremental.py`: the look-back start, the series whose history a window
-    cuts and the shape check around `wrapkit.incremental.update_frame`, which
-    `update_csv` runs on.
+    cuts, the checks on a stored file (its shape, and whether `key` holds full
+    ids, as `series` writes them) around `wrapkit.incremental.update_frame`,
+    which `update_csv` runs on.
 - `tests/`: network-mocked pytest suite, one `test_<module>.py` per module,
   plus `test_live.py` (one test marked `live`). `fakes.py` holds the fake
   service and session; `conftest.py` the shared fixtures.
