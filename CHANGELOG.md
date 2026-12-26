@@ -89,12 +89,13 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   given twice, or a wildcard (`BBEX3.M..EUR.BB.AC.A01`) next to one of its
   series. The long and the tidy shape had such rows twice. Only rows that are
   equal in every column, the full id included, are dropped; if the Bundesbank
-  revises a value between two of the requests, both rows stay. Rows are now
-  sorted by the full id, then date, as the README said; they used to follow the
-  order of the ids.
+  revises a value between two of the requests, both rows stay. The rows follow
+  the order of the ids, as before; the README said that they are sorted by key.
 
   **Files to fetch again:** long and tidy files saved from `series()` with ids
-  that overlap. They hold rows that are equal in every column.
+  that overlap. They hold rows that are equal in every column
+  (`stored.duplicated().any()`). An update of such a file that finds something
+  new drops them as well.
 - Links to two pages of the Bundesbank that no longer exist (the time-series
   databases and the help for the SDMX web service) are gone from the README, the
   package metadata, `CITATION.cff`, `RATE_LIMIT.source` and the text of

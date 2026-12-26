@@ -172,9 +172,9 @@ year of an index (`2021=100`), which changes from one vintage to another.
 
 ### Long output (the default)
 
-One row per series and observation, sorted by key, then date. If two ids given
-to `series` cover the same series, rows equal in every column come once. The
-columns use the Bundesbank's ids in lower case:
+One row per series and observation, sorted by key, then date. `series` keeps the
+order of the ids you give it; if two of them cover the same series, rows equal in
+every column come once. The columns use the Bundesbank's ids in lower case:
 
 | Column | Holds |
 |---|---|
@@ -200,8 +200,8 @@ columns use the Bundesbank's ids in lower case:
 | `value` | float |
 | `unit` | `BBK_UNIT` with `BBK_UNIT_MULT` folded in (`EUR millions`; in `BBKRT`, `UNIT` with `UNIT_MULT`), or `<NA>` |
 
-Rows are sorted by the dimensions, then date (from `series` with ids of several
-dataflows, one dataflow after the other).
+Rows are sorted by the dimensions, then date (from `series`, in the order of the
+ids).
 
 ### Polars
 

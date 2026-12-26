@@ -835,9 +835,9 @@ class Bundesbank(BaseClient):
         The Bundesbank quotes a series by its full id, the dataflow and the
         key: ``BBEX3.D.USD.EUR.BB.AC.000``. Each id is one request. The
         frames are those of :meth:`data`, except that ``key`` (and so each
-        wide column) is the full id. Rows are sorted by the full id, then
-        date, whatever the order of the ids. Of the rows that several ids
-        bring, those equal in every column are kept once.
+        wide column) is the full id, and that the rows follow the order of
+        the ids. Of the rows that several ids bring, those equal in every
+        column are kept once, where they come first.
 
         Args:
             series_id (str | Sequence[str]): One id or several (a key part
@@ -868,22 +868,21 @@ class Bundesbank(BaseClient):
             msg = "Give at least one series id."
             raise ValueError(msg)
         parts = [split_series_id(i) for i in ids]
-        frames: dict[str, list[pd.DataFrame]] = {}
+        frames = []
         for flow, key in parts:
             long = self._fetch_long(
                 flow, key, start, end, first_n=first_n, last_n=last_n
             )
             if not long.empty:
                 long[_KEY] = f"{flow.upper()}." + long[_KEY].astype(str)
-                frames.setdefault(flow.upper(), []).append(long)
-        # Two ids of a dataflow can cover one series. Only rows that are equal
-        # in every column, the full id among them, are repeats.
-        found = [
-            pd.concat(answers, ignore_index=True)
-            .drop_duplicates()
-            .sort_values([_KEY, _DATE], kind="stable", ignore_index=True)
-            for _, answers in sorted(frames.items())
-        ]
+            frames.append(long)
+        found = [f for f in frames if not f.empty]
+        if len(found) > 1:
+            # Two ids can cover one series. Only rows that are equal in every
+            # column, the full id among them, are repeats.
+            repeated = pd.concat(found, keys=range(len(found))).duplicated()
+            found = [f[~repeated.loc[n].to_numpy()] for n, f in enumerate(found)]
+            found = [f for f in found if not f.empty]
         if tidy and found:
             # Each dataflow has its own dimensions: reshape them one by one.
             frame = pd.concat([_to_tidy(f) for f in found], ignore_index=True)

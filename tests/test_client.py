@@ -458,7 +458,7 @@ def test_series_several_ids(client: Bundesbank, service: FakeService) -> None:
 
 
 def test_series_ids_that_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
-    """This function checks that a series covered by two ids comes once, and that rows are sorted by key."""
+    """This function checks that a series covered by two ids comes once, and that the ids keep their order."""
     rows = RowService("BBEX3", ["BBK_STD_FREQ", "BBK_STD_AREA"])
     for key in ("M.US", "M.JP"):
         rows.publish(key, ["2026-10", "2026-11"])
@@ -468,13 +468,15 @@ def test_series_ids_that_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
     ids = ["BBEX3.M.US", "BBEX3.M.", "BBEX3.M.US"]
     long = Bundesbank().series(ids)
     assert list(zip(long["key"], long["time_period"], strict=True)) == [
-        ("BBEX3.M.JP", "2026-10"),
-        ("BBEX3.M.JP", "2026-11"),
         ("BBEX3.M.US", "2026-10"),
         ("BBEX3.M.US", "2026-11"),
+        ("BBEX3.M.JP", "2026-10"),
+        ("BBEX3.M.JP", "2026-11"),
     ]
     tidy = Bundesbank().series(ids, tidy=True)
-    assert tidy["bbk_std_area"].tolist() == ["JP", "JP", "US", "US"]
+    assert tidy["bbk_std_area"].tolist() == ["US", "US", "JP", "JP"]
+    wide = Bundesbank().series(ids, wide=True)
+    assert wide.columns.tolist() == ["date", "BBEX3.M.JP", "BBEX3.M.US"]
 
 
 def test_series_drops_only_equal_rows(monkeypatch: pytest.MonkeyPatch) -> None:
