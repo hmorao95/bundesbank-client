@@ -20,6 +20,14 @@ def test_versions_agree() -> None:
     assert f"(v{version})" in readme
 
 
+def test_no_link_to_a_page_that_is_gone() -> None:
+    """This function checks that nothing points to the two pages on www.bundesbank.de that answer HTTP 404."""
+    gone = "www.bundesbank.de/en/statistics/time-series-databases"
+    files = ("README.md", "CITATION.cff", "pyproject.toml", "src/bundesbank/client.py")
+    assert [f for f in files if gone in (ROOT / f).read_text(encoding="utf-8")] == []
+    assert gone not in RATE_LIMIT.source
+
+
 def test_exports() -> None:
     """This function checks that the package exports its main names and the rate limit."""
     assert set(bundesbank.__all__) >= {"Bundesbank", "BundesbankError", "main"}

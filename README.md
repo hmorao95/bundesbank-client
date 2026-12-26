@@ -15,8 +15,8 @@
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](https://keepachangelog.com)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://opensource.org/license/mit)
 
-A small, typed Python wrapper for the
-[Deutsche Bundesbank's time-series database](https://www.bundesbank.de/en/statistics/time-series-databases).
+A small, typed Python wrapper for the time-series database of the
+[Deutsche Bundesbank](https://www.bundesbank.de/).
 
 The Bundesbank publishes its statistics through a keyless SDMX REST API
 (`https://api.statistiken.bundesbank.de/rest`): exchange rates, interest
@@ -250,10 +250,12 @@ a `start`, a series new to the extract comes without its earlier rows.
 ## Request limits
 
 The Bundesbank publishes **no request limit** for its SDMX web service: its
-[help pages](https://www.bundesbank.de/en/statistics/time-series-databases/help-for-sdmx-web-service)
-and [terms of use](https://www.bundesbank.de/en/homepage/user-information/terms-of-use-642972)
-name none (read 11 December 2026). This client keeps a conservative limit of
-its own, defined as `bundesbank.RATE_LIMIT`:
+[terms of use](https://www.bundesbank.de/en/homepage/user-information/terms-of-use-642972)
+and its help pages for the web service name none (read 11 December 2026), nor
+does the description of the interface that the API host offers (read 25
+December 2026). The help pages have since moved within the Bundesbank's website:
+look there for "SDMX web service". This client keeps a conservative limit of its
+own, defined as `bundesbank.RATE_LIMIT`:
 
 - **30 requests a minute**, one every two seconds, counting every request to
   `api.statistiken.bundesbank.de` (metadata queries and retries too). The

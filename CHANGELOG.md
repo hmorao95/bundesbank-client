@@ -93,6 +93,11 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
 
   **Files to fetch again:** long and tidy files saved from `series()` with ids
   that overlap. They hold rows that are equal in every column.
+- Links to two pages of the Bundesbank that no longer exist (the time-series
+  databases and the help for the SDMX web service) are gone from the README, the
+  package metadata, `CITATION.cff`, `RATE_LIMIT.source` and the text of
+  `BotChallengeError`. The source for "no published limit" is now the terms of
+  use, whose page is still there. The limit itself is unchanged.
 
 ## [0.3.0] - 2026-12-24
 

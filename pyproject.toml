@@ -35,7 +35,7 @@ Homepage = "https://github.com/hmorao95/bundesbank-client"
 Repository = "https://github.com/hmorao95/bundesbank-client"
 Changelog = "https://github.com/hmorao95/bundesbank-client/blob/main/CHANGELOG.md"
 Issues = "https://github.com/hmorao95/bundesbank-client/issues"
-"Data source" = "https://www.bundesbank.de/en/statistics/time-series-databases"
+"Data source" = "https://www.bundesbank.de/"
 
 [project.scripts]
 # cli(), not main() directly: the console-script wrapper passes the entry
