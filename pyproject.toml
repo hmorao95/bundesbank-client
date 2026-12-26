@@ -1,6 +1,6 @@
 [project]
 name = "bundesbank-client"
-version = "0.3.0"
+version = "0.4.0"
 description = "Python wrapper for the Deutsche Bundesbank time-series database (SDMX web service): list dataflows, describe their dimensions and codes, and fetch series by key or by Bundesbank series id as typed, wide or tidy time series."
 readme = "README.md"
 requires-python = ">=3.12"

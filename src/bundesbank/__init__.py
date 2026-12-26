@@ -51,7 +51,7 @@ from bundesbank.keys import (
 from bundesbank.periods import parse_period  # For re-exporting the period parser
 
 #: The package version (kept equal to pyproject.toml and CITATION.cff).
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "AGENCY",
