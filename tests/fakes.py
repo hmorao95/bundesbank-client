@@ -69,8 +69,9 @@ class RowService:
 
     The fixtures of :class:`FakeService` are the same for every query; tests
     of what an update asks for need a service that cuts its answer. Like the
-    real one, it fails when a quarterly or weekly query has both bounds. It
-    ignores the counts.
+    real one, it fails when a quarterly or weekly query has both bounds, and
+    it goes past the end when the key leaves the frequency open. It ignores
+    the counts.
     """
 
     def __init__(
@@ -97,8 +98,9 @@ class RowService:
         bounds = dict(params)
         self.calls.append((asked, bounds))
         first = pd.Timestamp(bounds.get("startPeriod", "1700-01-01"))
-        last = pd.Timestamp(bounds.get("endPeriod", "2200-01-01"))
         parts = [p.split("+") if p else None for p in asked.split(".")]
+        end = bounds.get("endPeriod") if parts[0] else None
+        last = pd.Timestamp(end or "2200-01-01")
         if {"startPeriod", "endPeriod"} <= set(bounds) and not {"Q", "W"}.isdisjoint(
             parts[0] or []
         ):

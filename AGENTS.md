@@ -28,8 +28,8 @@ Layout:
     `RateLimitError`.
   - `keys.py`: `AGENCY`, `KeySpec`, `split_series_id`, dataflow references
     (`_flow_id`) and the code checks against a structure.
-  - `periods.py`: `parse_period`, the day bounds (`_bounds`) and whether a query
-    takes both (`_takes_both_bounds`).
+  - `periods.py`: `parse_period`, the day bounds (`_bounds`) and whether the
+    service is left to apply the end (`_sends_end`).
   - `sdmx_data.py`: the CSV quirk (`_comma_csv`), the long, wide and tidy
     frames (`_long`, `_to_tidy`, `_shaped`) and the column names.
   - `incremental.py`: the look-back start, the series whose history a window
@@ -194,9 +194,12 @@ requests, a few seconds apart.
     2026-12-25, twice: `BBEE1/Q.DE.AAA.XY0AAA.R.AADTB.M00` with `2019-10-01` and
     `2020-06-30`; once for a weekly series). Either day alone works, and so do
     both as quarters (`2019-Q4`, `2020-Q2`); the weekly form was not tried.
-    Daily and monthly series take both days. `_takes_both_bounds` decides, and
-    `_until` applies the end to the answer. Not known: annual and half-yearly
-    series, and keys that leave the frequency open.
+    Daily and monthly series take both days. **With the frequency left open the
+    end is wrong, without an error** (live, 2026-12-26): the same series as
+    `.DE.AAA.XY0AAA.R.AADTB.M00` with both days came up to `2021-Q2`. `_sends_end`
+    decides, and `_until` applies the end to the answer. Not known: annual and
+    half-yearly series with both days, and an open frequency with an end alone
+    (not sent either).
   - `firstNObservations` and `lastNObservations` work, also together
     (`=1&=1` gives each series' first and last observation: `availability`).
   - The real-time dataflow `BBKRT` has one series per publication date: release

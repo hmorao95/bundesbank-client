@@ -332,15 +332,21 @@ def quarters(monkeypatch: pytest.MonkeyPatch) -> RowService:
         ("Q.DE", "2020", "2020-05", ["2020-Q1", "2020-Q2"]),
         ("W.DE", "2020-W02", "2020-W03", ["2020-W02", "2020-W03"]),
         ("Q+M.DE", "2020-10", "2020-11", ["2020-10", "2020-11", "2020-Q4"]),
+        (".DE", "2020-11", "2020-11", ["2020-11"]),
+        (".DE", None, "2019-Q2", ["2019-Q1", "2019-Q2"]),
     ],
 )
 def test_data_both_bounds_of_a_quarterly_series(
-    quarters: RowService, key: str, start: str, end: str, labels: list[str]
+    quarters: RowService,
+    key: str,
+    start: str | None,
+    end: str,
+    labels: list[str],
 ) -> None:
-    """This function checks that the end is applied to the answer when the service refuses both bounds."""
+    """This function checks that the end is applied to the answer when the service would not apply it."""
     frame = Bundesbank().data("BBEE1", key, start=start, end=end)
     assert frame["time_period"].tolist() == labels
-    assert "startPeriod" in quarters.calls[-1][1]
+    assert ("startPeriod" in quarters.calls[-1][1]) == (start is not None)
     assert "endPeriod" not in quarters.calls[-1][1]
     assert (
         Bundesbank()
@@ -370,9 +376,19 @@ def test_data_both_bounds_with_counts(
     assert set(quarters.calls[-1][1]) == {"lang", "startPeriod"}
 
 
-@pytest.mark.parametrize("key", ["M.DE", "D+M.DE", ".DE", None])
-def test_data_both_bounds_are_sent(quarters: RowService, key: str | None) -> None:
-    """This function checks that a query for daily or monthly series, or for an open frequency, sends both bounds."""
+def test_data_end_alone_is_sent(quarters: RowService) -> None:
+    """This function checks that a quarterly query without a start leaves the end to the service."""
+    Bundesbank().data("BBEE1", "Q.DE", end="2019", last_n=1)
+    assert quarters.calls[-1][1] == {
+        "lang": "en",
+        "endPeriod": "2019-12-31",
+        "lastNObservations": "1",
+    }
+
+
+@pytest.mark.parametrize("key", ["M.DE", "D+M.DE"])
+def test_data_both_bounds_are_sent(quarters: RowService, key: str) -> None:
+    """This function checks that a query for daily or monthly series sends both bounds."""
     Bundesbank().data("BBEE1", key, start="2020-02", end="2020-03", last_n=1)
     assert quarters.calls[-1][1] == {
         "lang": "en",

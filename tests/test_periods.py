@@ -35,6 +35,23 @@ def test_bounds_are_days(start: Any, end: Any, expected: tuple[Any, Any]) -> Non
     assert periods._bounds(start, end) == expected
 
 
+@pytest.mark.parametrize(
+    ("key", "alone", "with_start"),
+    [
+        ("d.USD", True, True),
+        ("M+D.USD", True, True),
+        ("Q.DE", True, False),
+        ("M+Q.DE", True, False),
+        (".DE", False, False),
+        ("all", False, False),
+    ],
+)
+def test_sends_end(key: str, *, alone: bool, with_start: bool) -> None:
+    """This function checks for which keys the service is left to apply the end."""
+    assert periods._sends_end(key, alone=True) is alone
+    assert periods._sends_end(key, alone=False) is with_start
+
+
 def test_bounds_errors() -> None:
     """This function checks that reversed or unparsable bounds are errors."""
     with pytest.raises(ValueError, match="after"):

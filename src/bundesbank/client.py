@@ -108,7 +108,7 @@ from bundesbank.keys import (
 )
 from bundesbank.periods import (
     _bounds,  # For the period bounds sent
-    _takes_both_bounds,  # For whether both can be sent
+    _sends_end,  # For whether the service applies the end
 )
 from bundesbank.sdmx_data import (
     _DATE,  # For the date column
@@ -670,7 +670,7 @@ class Bundesbank(BaseClient):
         text_key = self._key(flow, key)
         # An end that cannot be sent is applied to the answer, and with it the
         # counts, which are of the observations between the bounds.
-        cut = hi if lo and hi and not _takes_both_bounds(text_key) else None
+        cut = hi if hi and not _sends_end(text_key, alone=lo is None) else None
         params = [("lang", self.lang)]
         for name, value in (
             ("startPeriod", lo),
@@ -751,10 +751,10 @@ class Bundesbank(BaseClient):
         A query that matches nothing (HTTP 404) returns an empty frame. Both
         period bounds are inclusive; a coarser label covers its whole period
         (``end="2024"`` includes 2024-12-31), whatever the series' frequency.
-        The service fails when a quarterly or weekly query has both bounds:
-        for a key that names a frequency other than daily and monthly, only
-        the start is sent and the end is applied to the answer, which keeps
-        the periods that begin on or before it.
+        The service fails when a quarterly or weekly query has both bounds,
+        and goes past the end when the key leaves the frequency open. In
+        these cases the end is not sent but applied to the answer, which
+        keeps the periods that begin on or before it.
 
         Args:
             flow (str): The dataflow, ``BBEX3`` (or ``BBK,BBEX3``).

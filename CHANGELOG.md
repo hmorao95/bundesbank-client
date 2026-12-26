@@ -60,13 +60,22 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   ```
 
   Or delete the file and fetch it again.
+- A query with an `end` returns nothing after it when the key leaves the
+  frequency open (`.DE.AAA...`, or no key). The Bundesbank does not apply such an
+  end: asked for October 2019 to June 2020, it sent the quarters up to the second
+  quarter of 2021 (seen on 26 December 2026; an end without a start was not
+  tried). The end, `first_n` and `last_n` are now applied to the answer.
+
+  **Files to fetch again:** those made with such a key and an `end`, also with
+  `update_csv()`. They can hold rows after the end you gave, or, with `last_n`,
+  the last rows of a later period: compare the last date with your `end`.
 - Quarterly and weekly series can be asked for with both `start` and `end`. The
   Bundesbank answers HTTP 500 when both bounds are days, which is what the
   client sends, though it takes either alone (seen on 25 December 2026, twice
   for a quarterly series and once for a weekly one). When the key names a
   frequency other than daily and monthly, only the start goes out now, and the
-  end, `first_n` and `last_n` are applied to the answer. A key that leaves the
-  frequency open still sends both. The call used to fail, so no file is wrong.
+  end, `first_n` and `last_n` are applied to the answer. The call used to fail,
+  so no file is wrong.
 - The tidy shape and `availability()` have the unit of the real-time dataflow
   `BBKRT`, and the command line prints it. That dataflow calls it `UNIT` and
   `UNIT_MULT`, not `BBK_UNIT` and `BBK_UNIT_MULT`, so the unit was missing in
