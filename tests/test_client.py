@@ -21,6 +21,7 @@ from fakes import (
     MONTHLY,  # For the monthly key
     FakeResponse,  # For queued fake answers
     FakeService,  # For the fake service
+    RowService,  # For a service that applies the key
     fixture_text,  # For the error answer fixtures
     session_client,  # For a client on a fake session
 )
@@ -380,6 +381,50 @@ def test_series_several_ids(client: Bundesbank, service: FakeService) -> None:
     assert tidy.columns.tolist()[-2:] == ["value", "unit"]
     polars = client.series([f"BBEX3.{DAILY}"], tidy=True, as_polars=True)
     assert isinstance(polars, pl.DataFrame)
+
+
+def test_series_ids_that_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This function checks that a series covered by two ids comes once, and that rows are sorted by key."""
+    rows = RowService("BBEX3", ["BBK_STD_FREQ", "BBK_STD_AREA"])
+    for key in ("M.US", "M.JP"):
+        rows.publish(key, ["2026-10", "2026-11"])
+    monkeypatch.setattr(
+        Bundesbank, "_request", lambda _self, path, params=(), **_: rows.request(path)
+    )
+    ids = ["BBEX3.M.US", "BBEX3.M.", "BBEX3.M.US"]
+    long = Bundesbank().series(ids)
+    assert list(zip(long["key"], long["time_period"], strict=True)) == [
+        ("BBEX3.M.JP", "2026-10"),
+        ("BBEX3.M.JP", "2026-11"),
+        ("BBEX3.M.US", "2026-10"),
+        ("BBEX3.M.US", "2026-11"),
+    ]
+    tidy = Bundesbank().series(ids, tidy=True)
+    assert tidy["bbk_std_area"].tolist() == ["JP", "JP", "US", "US"]
+
+
+def test_series_drops_only_equal_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This function checks that series with equal values, and one observation with two values, keep all their rows."""
+    answers = {
+        "BBAA1": "BBK_STD_FREQ,TIME_PERIOD,OBS_VALUE\nX,M,2026-11,1.5\n",
+        "BBAA2": "BBK_STD_FREQ,TIME_PERIOD,OBS_VALUE\nX,M,2026-11,1.5\n",
+    }
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda _self, path, *_, **__: "DATAFLOW," + answers[path.split("/")[1]],
+    )
+    client = Bundesbank()
+    # The tidy rows are equal, but they belong to series of two dataflows.
+    assert len(client.series(["BBAA1.M", "BBAA2.M"], tidy=True)) == 2
+    values = iter(["1.5", "1.6"])
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda *_, **__: "DATAFLOW," + answers["BBAA1"].replace("1.5", next(values)),
+    )
+    # The value was revised between the two requests: both rows are shown.
+    assert client.series(["BBAA1.M", "BBAA1.M"])["obs_value"].tolist() == [1.5, 1.6]
 
 
 def test_series_nothing(client: Bundesbank) -> None:

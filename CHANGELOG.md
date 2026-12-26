@@ -70,6 +70,16 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   `start` reads their series once more from the file's first date (one more
   request) and fills in the unit in the rows that are there; it returns all of
   them as revised. Fetch other saved tables again if you need the unit.
+- `series()` returns each row once when two ids cover the same series: an id
+  given twice, or a wildcard (`BBEX3.M..EUR.BB.AC.A01`) next to one of its
+  series. The long and the tidy shape had such rows twice. Only rows that are
+  equal in every column, the full id included, are dropped; if the Bundesbank
+  revises a value between two of the requests, both rows stay. Rows are now
+  sorted by the full id, then date, as the README said; they used to follow the
+  order of the ids.
+
+  **Files to fetch again:** long and tidy files saved from `series()` with ids
+  that overlap. They hold rows that are equal in every column.
 
 ## [0.3.0] - 2026-12-24
 
