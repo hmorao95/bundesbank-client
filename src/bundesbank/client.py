@@ -1185,12 +1185,12 @@ class Bundesbank(BaseClient):
         if prefix:
             stored, prior = prior, _full_ids(prior, prefix)
             if prior is not stored:
+                _replace(path, prior)
                 _log.warning(
                     "%s had keys with and without '%s'; all have it now, and of %d "
                     "rows stored twice the one fetched later is kept.",
                     path, prefix, len(stored) - len(prior),
                 )  # fmt: skip
-                _replace(path, prior)
             prior[_KEY] = prior[_KEY].str.removeprefix(prefix)
         if not chosen:
             options["start"] = _lookback_start(path, lookback_days, tidy=tidy)

@@ -522,6 +522,54 @@ def test_repair_where_no_folder_may_be_added(
     assert list(tmp_path.iterdir()) == [path]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows files have no such mode")
+def test_repaired_file_keeps_its_mode(tmp_path: Path) -> None:
+    """This function checks that a file written over another has its mode."""
+    path = tmp_path / "fx.csv"
+    path.write_bytes(b"earlier")
+    path.chmod(0o640)
+    incremental._replace(path, pd.DataFrame({"key": ["M"]}))
+    assert path.read_bytes() == b"key\nM\n"
+    assert path.stat().st_mode & 0o777 == 0o640
+
+
+def test_repair_through_a_link(tmp_path: Path) -> None:
+    """This function checks that a link stays a link, and that its file gets the new rows."""
+    held, link = tmp_path / "held" / "stored.csv", tmp_path / "fx.csv"
+    held.parent.mkdir()
+    held.write_bytes(b"earlier")
+    try:
+        link.symlink_to(held)
+    except OSError:  # Windows allows links only with a special right.
+        pytest.skip("symbolic links are not allowed here")
+    incremental._replace(link, pd.DataFrame({"key": ["M"]}))
+    assert link.is_symlink()
+    assert held.read_bytes() == b"key\nM\n"
+    assert sorted(tmp_path.iterdir()) == [link, held.parent]
+    assert list(held.parent.iterdir()) == [held]
+
+
+def test_repair_of_a_read_only_file(
+    rates: RowService, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """This function checks that a read-only file is refused under its own name before any request, and stays."""
+    path, client = tmp_path / "fx.csv", Bundesbank()
+    both = [client.series("BBEX3.M.US"), client.data("BBEX3", "M.US")]
+    pd.concat(both).to_csv(path, index=False)
+    before, asked = path.read_bytes(), len(rates.calls)
+    path.chmod(0o444)
+    try:
+        with pytest.raises(PermissionError) as error:
+            client.update_csv(path, "BBEX3", "M.US")
+    finally:
+        path.chmod(0o644)
+    assert error.value.filename == str(path)
+    assert len(rates.calls) == asked
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+    assert not caplog.text
+
+
 def test_update_csv_of_a_file_with_another_dataflow(
     rates: RowService, tmp_path: Path
 ) -> None:

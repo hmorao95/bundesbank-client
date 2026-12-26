@@ -189,18 +189,25 @@ def _replace(path: Path, frame: pd.DataFrame) -> None:
     The new file is written in a folder beside the old one and moved over it
     when complete, so a failed write leaves the old one as it was. The folder is
     not made with ``tempfile``: on Windows a file moved out of such a folder
-    stays closed to other accounts.
+    stays closed to other accounts. As when a file is written in place, it keeps
+    its mode, a symbolic link goes on pointing to it, and a read-only or locked
+    file is refused.
 
     Args:
         path (Path): The stored CSV.
         frame (pd.DataFrame): The rows to store.
     """
-    folder = path.with_name(f".bundesbank-{secrets.token_hex(8)}")
+    target = path.resolve() if path.is_symlink() else path
+    # A read-only or locked file is refused here, under its own name.
+    with target.open("ab"):
+        pass
+    folder = target.with_name(f".bundesbank-{secrets.token_hex(8)}")
     folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
     try:
-        whole = folder / path.name
+        whole = folder / target.name
         frame.to_csv(whole, index=False, lineterminator="\n", encoding="utf-8")
-        whole.replace(path)
+        shutil.copymode(target, whole)
+        whole.replace(target)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
