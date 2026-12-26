@@ -85,11 +85,16 @@ from bundesbank.incremental import (
     _LOOKBACK_DAYS,  # For the default look-back window
     _apply_update,  # For merging fresh rows into the CSV
     _checked,  # For checking a stored extract's shape
+    _cut_short,  # For the series a window would cut
     _key_value,  # For an extract's key and value columns
     _left_out,  # For attribute columns only one side has
     _lookback_start,  # For where the look-back re-fetch starts
+    _names,  # For naming series in the log
     _no_wide,  # For refusing the wide shape in updates
     _numeric,  # For the value columns read as numbers
+    _series,  # For the series of each row
+    _series_keys,  # For the keys that ask for some series alone
+    _stored_rows,  # For reading a stored extract
     _with_blank,  # For adding an attribute column without values
 )
 from bundesbank.keys import (
@@ -1088,11 +1093,18 @@ class Bundesbank(BaseClient):
 
         On the first run the full extract is written. Later runs re-fetch a
         look-back window: from ``lookback_days`` (730 by default) before the
-        earliest of the series' last stored dates. The rows are upserted on
+        earliest of the series' last stored dates. A series in the answer that
+        the file does not hold, such as a newly published vintage of a
+        real-time indicator or a code added to the key, is fetched from the
+        file's first stored date instead, alone, in a further request (seldom
+        more than one). The rows are upserted on
         the key (series key and date; in the tidy shape the dimensions and
         date): new rows are appended, changed values overwrite stale ones,
         and stored history is kept. An unchanged file is left untouched. An
-        explicit ``start`` replaces the look-back. The update is wrapkit's
+        explicit ``start`` replaces the look-back and is kept for new series
+        too; a warning in the log then names those it cuts. A new series
+        without rows in the window is not noticed: after widening the key, run
+        once with the file's first date as ``start``. The update is wrapkit's
         ``update_frame``: the file is sorted by the key from the first run on
         and has the same bytes on every run. Use the same key, filters,
         language and shape on every run: a stored file with other columns
@@ -1116,13 +1128,73 @@ class Bundesbank(BaseClient):
         path = Path(path)
         tidy = bool(kwargs.get("tidy"))
         _no_wide(kwargs)
-        options = {k: v for k, v in kwargs.items() if k not in {"tidy", "as_polars"}}
+        options = dict(kwargs)
         stored = path.exists() and path.stat().st_size > 0
-        if stored and options.get("start") is None:
+        chosen = options.get("start") is not None
+        if stored and not chosen:
             options["start"] = _lookback_start(path, lookback_days, tidy=tidy)
-        long = self.data(flow, key, **options)
-        fresh = _to_tidy(long) if tidy else long
+        fresh = self._fetch(flow, key, options)
         if fresh.empty and not stored:
             _log.info("Nothing to write to %s", path)
             return fresh
+        if stored:
+            prior = _checked(_stored_rows(path), path, tidy=tidy)
+            fresh = self._completed(path, prior, flow, fresh, options, chosen=chosen)
         return _apply_update(path, fresh, tidy=tidy)
+
+    def _completed(
+        self,
+        path: Path,
+        prior: pd.DataFrame,
+        flow: str,
+        fresh: pd.DataFrame,
+        options: Mapping[str, Any],
+        *,
+        chosen: bool,
+    ) -> pd.DataFrame:
+        """
+        This method replaces the rows of series that a window cuts by their rows from the file's first date on.
+
+        Args:
+            path (Path): The stored CSV, for the log.
+            prior (pd.DataFrame): Its rows.
+            flow (str): The dataflow.
+            fresh (pd.DataFrame): The rows fetched for the window.
+            options (Mapping[str, Any]): The :meth:`data` arguments they were
+                fetched with.
+            chosen (bool): Whether the caller chose the start. It is then
+                kept, and a warning names the series it cuts.
+
+        Returns:
+            pd.DataFrame: The rows to store.
+        """
+        tidy = bool(options.get("tidy"))
+        series, first = _cut_short(prior, fresh, options.get("start"), tidy=tidy)
+        if not series:
+            return fresh
+        if chosen:
+            _log.warning(
+                "Series new to %s: %s. The start you gave leaves out their "
+                "earlier rows; update once with start='%s' to store them.",
+                path, _names(series), first,
+            )  # fmt: skip
+            return fresh
+        _log.info(
+            "Series new to %s: %s. Reading them from %s on", path, _names(series), first
+        )
+        complete = set(_series(prior, tidy=tidy)) - set(series)
+        whole = [
+            self._fetch(flow, key, {**options, "start": first})
+            for key in _series_keys(series, complete)
+        ]
+        whole = [f[_series(f, tidy=tidy).isin(series)] for f in whole if not f.empty]
+        found = {s for f in whole for s in _series(f, tidy=tidy)}
+        if lost := sorted(set(series) - found):
+            _log.warning(
+                "The Bundesbank sent no rows from %s on for %s; the next update of "
+                "%s asks for them again.",
+                first, _names(lost), path,
+            )  # fmt: skip
+        rest = fresh[~_series(fresh, tidy=tidy).isin(series)]
+        frames = [f for f in (rest, *whole) if not f.empty]
+        return pd.concat(frames, ignore_index=True) if frames else rest

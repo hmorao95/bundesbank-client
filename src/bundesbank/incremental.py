@@ -3,9 +3,9 @@ This module handles incremental CSV updates: the look-back window and the upsert
 
 The update itself (reading the stored extract, picking new and revised rows,
 the upsert and the write) is :func:`wrapkit.incremental.update_frame`; the
-look-back start, the checks on a stored extract's shape and the attribute
-columns an answer leaves out stay here. No HTTP: the client fetches, these
-helpers merge.
+look-back start, the series whose history a window cuts, the checks on a
+stored extract's shape and the attribute columns an answer leaves out stay
+here. No HTTP: the client fetches, these helpers merge.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -18,6 +18,7 @@ from wrapkit import sdmx  # For the dimension columns
 from wrapkit.incremental import update_frame  # For the upsert and the write
 from wrapkit.log import package_logger  # For the package's logger
 
+from bundesbank.periods import _bounds  # For the first day a start asks for
 from bundesbank.sdmx_data import (
     _DATE,  # For the date column
     _KEY,  # For the key column
@@ -29,7 +30,11 @@ from bundesbank.sdmx_data import (
 if TYPE_CHECKING:
     # Imported only for type checking; used purely in annotations.
     import datetime as dt  # For date bounds in annotations
-    from collections.abc import Mapping, Sequence  # For argument and column types
+    from collections.abc import (
+        Iterable,  # For the stored series
+        Mapping,  # For the data arguments
+        Sequence,  # For the series and column lists
+    )
     from pathlib import Path  # For the stored CSV's path type
 
 # The tidy shape's compared columns.
@@ -46,6 +51,9 @@ _ENGLISH = "_eng"
 
 # Days re-fetched before the earliest last stored date on an update.
 _LOOKBACK_DAYS = 730
+
+# The most series a log line names.
+_MAX_NAMES = 5
 
 # The package logger (shared with the client and the CLI).
 _log = package_logger("bundesbank")
@@ -88,6 +96,130 @@ def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
     if last.empty:
         return None
     return (last.min() - pd.Timedelta(days=days)).date()
+
+
+def _stored_rows(path: Path) -> pd.DataFrame:
+    """
+    This function reads a stored extract as text.
+
+    Args:
+        path (Path): The stored CSV (it exists and is not empty).
+
+    Returns:
+        pd.DataFrame: The rows; only an empty field is missing (``NA`` is a
+        code).
+    """
+    return pd.read_csv(path, dtype=str, keep_default_na=False, na_values=[""])
+
+
+def _dimensions(frame: pd.DataFrame, *, tidy: bool) -> list[str]:
+    """
+    This function returns the dimension columns of an extract.
+
+    Args:
+        frame (pd.DataFrame): Stored or fetched rows.
+        tidy (bool): Whether they are in the tidy shape.
+
+    Returns:
+        list[str]: The columns, in key order.
+    """
+    if tidy:
+        return [c for c in frame.columns if c not in {_DATE, *_TIDY_VALUES}]
+    return sdmx.dimension_columns(frame)
+
+
+def _series(frame: pd.DataFrame, *, tidy: bool) -> pd.Series:
+    """
+    This function names the series of each row by its key.
+
+    Args:
+        frame (pd.DataFrame): Stored or fetched rows.
+        tidy (bool): Whether they are in the tidy shape, where the dimensions
+            joined by dots give the key.
+
+    Returns:
+        pd.Series: The keys, same index.
+    """
+    if not tidy:
+        return frame[_KEY]
+    first, *others = _dimensions(frame, tidy=True)
+    codes = frame[[first, *others]].fillna("").astype(str)
+    return codes[first].str.cat(codes[others], sep=".")
+
+
+def _cut_short(
+    prior: pd.DataFrame, fresh: pd.DataFrame, start: str | dt.date | None, *, tidy: bool
+) -> tuple[list[str], str]:
+    """
+    This function lists the series of an answer whose earlier rows the stored extract lacks.
+
+    The rows before ``start`` are in the file for a series it holds. A series
+    that is new to it (a newly published vintage of a real-time indicator, a
+    code added to the key) would be stored from ``start`` on only.
+
+    Args:
+        prior (pd.DataFrame): The stored rows, as text.
+        fresh (pd.DataFrame): The rows fetched from ``start`` on.
+        start (str | dt.date | None): The start asked for.
+        tidy (bool): Whether both are in the tidy shape.
+
+    Returns:
+        tuple[list[str], str]: The series keys, sorted, and the file's first
+        date. No series when the answer reaches back to that date, or when the
+        two have other dimensions (the update refuses that).
+    """
+    first = pd.to_datetime(prior[_DATE], format="ISO8601").min()
+    day, _ = _bounds(start, None)
+    if day is None or pd.isna(first) or pd.Timestamp(day) <= first or fresh.empty:
+        return [], ""
+    if _dimensions(prior, tidy=tidy) != _dimensions(fresh, tidy=tidy):
+        return [], ""
+    new = set(_series(fresh, tidy=tidy)) - set(_series(prior, tidy=tidy))
+    return sorted(new), first.date().isoformat()
+
+
+def _series_keys(series: Iterable[str], others: Iterable[str]) -> list[str]:
+    """
+    This function builds the fewest keys it can that ask for some series and for none of the others.
+
+    ``+`` in two parts of a key asks for every combination, so a series
+    joins the key before it only when no combination is one of the others.
+
+    Args:
+        series (Iterable[str]): The series asked for, as single keys.
+        others (Iterable[str]): Series to leave out, such as those stored in
+            full.
+
+    Returns:
+        list[str]: The keys (``M.2026.11+12.23+30``).
+    """
+    left_out = [o.split(".") for o in others]
+    keys: list[list[set[str]]] = []
+    for codes in (s.split(".") for s in series):
+        if keys:
+            joined = [k | {c} for k, c in zip(keys[-1], codes, strict=True)]
+            if not any(
+                all(c in j for c, j in zip(o, joined, strict=True)) for o in left_out
+            ):
+                keys[-1] = joined
+                continue
+        keys.append([{c} for c in codes])
+    return [".".join("+".join(sorted(part)) for part in key) for key in keys]
+
+
+def _names(series: Sequence[str]) -> str:
+    """
+    This function lists series for a log line.
+
+    Args:
+        series (Sequence[str]): Their keys.
+
+    Returns:
+        str: The first few, and the number of the others.
+    """
+    named = ", ".join(series[:_MAX_NAMES])
+    others = len(series) - _MAX_NAMES
+    return f"{named} and {others} more" if others > 0 else named
 
 
 def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFrame:

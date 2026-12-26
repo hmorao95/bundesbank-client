@@ -203,6 +203,16 @@ With the extra installed (`bundesbank-client[polars]`), `as_polars=True` on
   default) before the earliest of the series' last stored dates, so a series
   that lags the others is re-read too. Pass `start` to choose the window
   yourself, or a larger `lookback_days` for older revisions.
+- A series in the answer that the file does not hold yet is fetched from the
+  file's first stored date: a code added to the key, or a vintage published
+  since the last run in the real-time dataflow `BBKRT`, which has one series
+  per publication date. That takes one more request, for the new series alone
+  (a second one only when one key cannot name them without naming stored
+  series). If you chose `start` yourself, it is kept, and a warning in the log
+  names the series it cuts.
+- A new series is noticed by its rows in the look-back window. One that ended
+  before the window is not: after widening the key, run once with the file's
+  first date as `start`.
 - Rows are upserted on the series key and date (in the tidy shape, the
   dimensions and date). A file with nothing to change is left untouched.
 - The update is wrapkit's `update_frame`: the file is sorted by that key from

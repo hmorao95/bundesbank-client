@@ -31,8 +31,9 @@ Layout:
   - `periods.py`: `parse_period` and the day bounds (`_bounds`).
   - `sdmx_data.py`: the CSV quirk (`_comma_csv`), the long, wide and tidy
     frames (`_long`, `_to_tidy`, `_shaped`) and the column names.
-  - `incremental.py`: the look-back start and the shape check around
-    `wrapkit.incremental.update_frame`, which `update_csv` runs on.
+  - `incremental.py`: the look-back start, the series whose history a window
+    cuts and the shape check around `wrapkit.incremental.update_frame`, which
+    `update_csv` runs on.
 - `tests/`: network-mocked pytest suite, one `test_<module>.py` per module,
   plus `test_live.py` (one test marked `live`). `fakes.py` holds the fake
   service and session; `conftest.py` the shared fixtures.
@@ -184,6 +185,12 @@ requests, a few seconds apart.
     period end).
   - `firstNObservations` and `lastNObservations` work, also together
     (`=1&=1` gives each series' first and last observation: `availability`).
+  - The real-time dataflow `BBKRT` has one series per publication date: release
+    year, month and day are the last three dimensions
+    (`M.DE.S.P.CM1.PP000.R.I.2026.12.23`), and a key may leave them out. Each
+    vintage carries the whole history, and `startPeriod` cuts every one of them.
+    `update_csv` therefore asks for a new vintage a second time, from the file's
+    first date (`_completed`).
   - `detail=nodata` with CSV gives an empty body; with `Accept:
     application/xml` (SDMX-ML generic data) it gives each series' key and
     attributes. `detail=serieskeyonly` gives keys only (XML). Not used: the

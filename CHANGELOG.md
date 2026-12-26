@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
+
+- `update_csv()` stores the whole history of a series that is new to the file.
+  The real-time dataflow `BBKRT` has one series per publication date, each with
+  all months since 1970 or so. A vintage published since the last run got only
+  the months of the look-back window (two years before the oldest vintage
+  ends), without a warning, and later runs did not add the rest. So did a code
+  added to the key, or a series that the Bundesbank added under a wildcard. A
+  new series is now fetched from the file's first stored date, alone: one more
+  request in the run in which it appears, none in the others. With a `start`
+  of your own, the start is kept and a warning names the series it cuts.
+
+  **Files to complete:** files of `BBKRT` kept with a key that leaves the
+  release date open, and any file whose key has a wildcard or has grown, if they
+  were updated without `start`. To recognise one, look at the first date of each
+  series:
+
+  ```python
+  stored = pd.read_csv("prices.csv", dtype=str)
+  stored.groupby("key")["date"].min()  # tidy files: group by the dimensions
+  stored["date"].min()  # the file's first date
+  ```
+
+  A series that was cut begins about two years before the earliest last date in
+  the file, where the others begin decades earlier (some series do begin late at
+  the Bundesbank). An update does not find these gaps by itself, as the file
+  already holds the series. Run `update_csv()` once with the file's first date as
+  `start` (`start="1970-01-01"`, `--start 1970-01-01`), which adds the missing
+  rows, or delete the file and run the same call again.
+
 ## [0.3.0] - 2026-12-24
 
 ### Fixed

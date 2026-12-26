@@ -2,8 +2,9 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import logging  # For the levels of the captured log
 from pathlib import Path  # For the temporary CSV paths
-from typing import cast  # For a deliberately bad look-back
+from typing import Any, cast  # For loose options and a deliberately bad look-back
 
 import pandas as pd  # For reading back the CSV
 import pytest  # For raises checks
@@ -14,6 +15,7 @@ from bundesbank.client import Bundesbank  # For the client fixture's type
 from fakes import (
     MONTHLY,  # For the monthly key
     FakeService,  # For the fake service
+    RowService,  # For a service that applies the key and the bounds
 )
 
 
@@ -198,6 +200,153 @@ def test_update_csv_changed_query(
     with pytest.raises(SchemaChangeError, match=new.lower()):
         client.update_csv(path, "BBEX3", "M.USD")
     assert path.read_bytes() == written
+
+
+# The real-time dataflow has one series per publication date (year, month, day).
+_VINTAGES = [
+    "BBK_STD_FREQ", "BBK_RTD_REL_YEAR", "BBK_RTD_REL_MONTH", "BBK_RTD_REL_DAY",
+]  # fmt: skip
+
+
+def _use(monkeypatch: pytest.MonkeyPatch, service: RowService) -> RowService:
+    """This function puts a row service under every client."""
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda _self, path, params=(), **_: service.request(path, params),
+    )
+    return service
+
+
+def _months(first: str, last: str) -> pd.PeriodIndex:
+    """This function lists the monthly labels from one month to another."""
+    return pd.period_range(first, last, freq="M")
+
+
+@pytest.fixture
+def vintages(monkeypatch: pytest.MonkeyPatch) -> RowService:
+    """This function returns a real-time service with two vintages of an indicator from 1970 on."""
+    service = _use(monkeypatch, RowService("BBKRT", _VINTAGES))
+    service.publish("M.2005.11.24", _months("1970-01", "2005-10"))
+    service.publish("M.2026.11.30", _months("1970-01", "2026-10"))
+    return service
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_stores_a_new_vintage_whole(
+    vintages: RowService,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    tidy: bool,
+) -> None:
+    """This function checks that a vintage new to the file is fetched from the file's first date, and alone."""
+    path, client = tmp_path / "prices.csv", Bundesbank()
+    client.update_csv(path, "BBKRT", "M", tidy=tidy)
+    vintages.publish("M.2026.12.23", _months("1970-01", "2026-11"))
+    with caplog.at_level(logging.INFO, logger="bundesbank"):
+        delta = client.update_csv(path, "BBKRT", "M", tidy=tidy)
+    assert len(delta) == 683
+    assert vintages.calls[1:] == [
+        ("M", {"lang": "en", "startPeriod": "2003-10-02"}),
+        ("M.2026.12.23", {"lang": "en", "startPeriod": "1970-01-01"}),
+    ]
+    assert "M.2026.12.23" in caplog.text
+    whole = tmp_path / "whole.csv"
+    client.update_csv(whole, "BBKRT", "M", tidy=tidy)
+    assert path.read_bytes() == whole.read_bytes()
+    vintages.calls.clear()
+    assert client.update_csv(path, "BBKRT", "M", tidy=tidy).empty
+    assert len(vintages.calls) == 1  # nothing new, one request as before
+
+
+def test_update_csv_leaves_complete_vintages_alone(
+    vintages: RowService, tmp_path: Path
+) -> None:
+    """This function checks that the second request names several new vintages and none that is stored."""
+    path, client = tmp_path / "prices.csv", Bundesbank()
+    vintages.publish("M.2025.12.22", _months("1970-01", "2025-11"))
+    client.update_csv(path, "BBKRT", "M")
+    for day in ("2025.10.20", "2026.10.20", "2026.12.22", "2026.12.23"):
+        vintages.publish(f"M.{day}", _months("1970-01", "2025-09"))
+    client.update_csv(path, "BBKRT", "M")
+    # 2025+2026.10+12.20+22 would name 2025-12-22, which the file holds.
+    assert [asked for asked, _ in vintages.calls[2:]] == [
+        "M.2025+2026.10.20",
+        "M.2026.12.22+23",
+    ]
+    counts = pd.read_csv(path, dtype=str).groupby("key")["date"].agg(["min", "count"])
+    assert counts["min"].unique().tolist() == ["1970-01-01"]
+    assert counts.loc["M.2026.12.23", "count"] == 669
+
+
+def test_update_csv_new_series_from_the_file_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that a currency added to the key gets the file's period, not only two years."""
+    service = _use(monkeypatch, RowService("BBEX3", ["BBK_STD_FREQ", "BBK_STD_AREA"]))
+    service.publish("M.US", _months("1999-01", "2026-10"))
+    service.publish("M.IS", _months("1999-01", "2026-10"))
+    path, client = tmp_path / "fx.csv", Bundesbank()
+    client.update_csv(path, "BBEX3", "M.US", start="2010")
+    client.update_csv(path, "BBEX3", "M.US+IS")
+    stored = pd.read_csv(path, dtype=str)
+    assert stored.groupby("key")["date"].min().to_dict() == {
+        "M.IS": "2010-01-01",
+        "M.US": "2010-01-01",
+    }
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_update_csv_start_that_cuts_a_new_series(
+    vintages: RowService,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    tidy: bool,
+) -> None:
+    """This function checks that a start of the caller's own is kept, and that a warning tells how to complete the file."""
+    path, client = tmp_path / "prices.csv", Bundesbank()
+    client.update_csv(path, "BBKRT", "M", tidy=tidy)
+    vintages.publish("M.2026.12.23", _months("1970-01", "2026-11"))
+    delta = client.update_csv(path, "BBKRT", "M", tidy=tidy, start="2020")
+    assert len(delta) == 83
+    assert len(vintages.calls) == 2
+    assert "M.2026.12.23" in caplog.text
+    assert "start='1970-01-01'" in caplog.text
+    # The way out that the warning names, also for files that 0.3.0 cut short.
+    caplog.clear()
+    assert len(client.update_csv(path, "BBKRT", "M", tidy=tidy, start="1970")) == 600
+    assert not caplog.text
+
+
+def test_update_csv_without_an_answer_for_a_new_series(
+    vintages: RowService,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """This function checks that a new series is left for the next run when its history does not arrive."""
+    path, client = tmp_path / "prices.csv", Bundesbank()
+    client.update_csv(path, "BBKRT", "M")
+    vintages.publish("M.2026.12.23", _months("1970-01", "2026-11"))
+    fetch = Bundesbank._fetch_long
+
+    def lose_one(self: Bundesbank, flow: str, key: Any, *args: Any, **kw: Any) -> Any:
+        """This function answers nothing for the new vintage alone."""
+        frame = fetch(self, flow, key, *args, **kw)
+        return frame.iloc[:0] if key == "M.2026.12.23" else frame
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Bundesbank, "_fetch_long", lose_one)
+        assert client.update_csv(path, "BBKRT", "M").empty
+    assert "M.2026.12.23" in caplog.text
+    assert len(client.update_csv(path, "BBKRT", "M")) == 683
+
+
+def test_names_of_many_series() -> None:
+    """This function checks that a log line names five series and counts the others."""
+    assert incremental._names(list("abcdefg")) == "a, b, c, d, e and 2 more"
 
 
 def test_lookback_validation(tmp_path: Path) -> None:
