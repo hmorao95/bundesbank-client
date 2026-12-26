@@ -24,5 +24,5 @@ references:
     title: "Deutsche Bundesbank time-series databases"
     authors:
       - name: "Deutsche Bundesbank"
-    url: "https://www.bundesbank.de/en/statistics/time-series-databases"
+    url: "https://www.bundesbank.de/"
     notes: "Underlying data accessed through this wrapper. Quote the source as the Bundesbank asks: \"Source: Deutsche Bundesbank\", with the series id and access date."

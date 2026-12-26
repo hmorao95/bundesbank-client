@@ -21,6 +21,7 @@ from fakes import (
     MONTHLY,  # For the monthly key
     FakeResponse,  # For queued fake answers
     FakeService,  # For the fake service
+    RowService,  # For a service that applies the key
     fixture_text,  # For the error answer fixtures
     session_client,  # For a client on a fake session
 )
@@ -307,6 +308,96 @@ def test_data_all_and_no_match(client: Bundesbank, service: FakeService) -> None
     ]
 
 
+@pytest.fixture
+def quarters(monkeypatch: pytest.MonkeyPatch) -> RowService:
+    """This function returns a service with quarterly, weekly and monthly series of 2019 and 2020."""
+    rows = RowService("BBEE1", ["BBK_STD_FREQ", "BBK_STD_AREA"])
+    labels = [f"{year}-Q{n}" for year in (2019, 2020) for n in range(1, 5)]
+    rows.publish("Q.DE", labels)
+    rows.publish("Q.FR", labels[2:])
+    rows.publish("W.DE", [f"2020-W{n:02}" for n in range(1, 11)])
+    rows.publish("M.DE", [f"2020-{n:02}" for n in range(1, 13)])
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda _self, path, params=(), **_: rows.request(path, params),
+    )
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("key", "start", "end", "labels"),
+    [
+        ("Q.DE", "2019-Q4", "2020-Q2", ["2019-Q4", "2020-Q1", "2020-Q2"]),
+        ("Q.DE", "2020", "2020-05", ["2020-Q1", "2020-Q2"]),
+        ("W.DE", "2020-W02", "2020-W03", ["2020-W02", "2020-W03"]),
+        ("Q+M.DE", "2020-10", "2020-11", ["2020-10", "2020-11", "2020-Q4"]),
+        (".DE", "2020-11", "2020-11", ["2020-11"]),
+        (".DE", None, "2019-Q2", ["2019-Q1", "2019-Q2"]),
+    ],
+)
+def test_data_both_bounds_of_a_quarterly_series(
+    quarters: RowService,
+    key: str,
+    start: str | None,
+    end: str,
+    labels: list[str],
+) -> None:
+    """This function checks that the end is applied to the answer when the service would not apply it."""
+    frame = Bundesbank().data("BBEE1", key, start=start, end=end)
+    assert frame["time_period"].tolist() == labels
+    assert ("startPeriod" in quarters.calls[-1][1]) == (start is not None)
+    assert "endPeriod" not in quarters.calls[-1][1]
+    assert (
+        Bundesbank()
+        .data("BBEE1", "Q.DE", start="2017", end="2018")
+        .equals(Bundesbank().data("BBEE1", "Q.XX"))
+    )
+
+
+@pytest.mark.parametrize(
+    ("counts", "german", "french"),
+    [
+        ({"last_n": 2}, ["2020-Q1", "2020-Q2"], ["2020-Q1", "2020-Q2"]),
+        ({"first_n": 1}, ["2019-Q2"], ["2019-Q3"]),
+        ({"first_n": 1, "last_n": 1}, ["2019-Q2", "2020-Q2"], ["2019-Q3", "2020-Q2"]),
+    ],
+)
+def test_data_both_bounds_with_counts(
+    quarters: RowService, counts: dict[str, int], german: list[str], french: list[str]
+) -> None:
+    """This function checks that first_n and last_n count the observations between both bounds of each series."""
+    frame = Bundesbank().data(
+        "BBEE1", "Q.DE+FR", start="2019-Q2", end="2020-Q2",
+        first_n=counts.get("first_n"), last_n=counts.get("last_n"),
+    )  # fmt: skip
+    found = frame.groupby("key")["time_period"].agg(list).to_dict()
+    assert found == {"Q.DE": german, "Q.FR": french}
+    assert set(quarters.calls[-1][1]) == {"lang", "startPeriod"}
+
+
+def test_data_end_alone_is_sent(quarters: RowService) -> None:
+    """This function checks that a quarterly query without a start leaves the end to the service."""
+    Bundesbank().data("BBEE1", "Q.DE", end="2019", last_n=1)
+    assert quarters.calls[-1][1] == {
+        "lang": "en",
+        "endPeriod": "2019-12-31",
+        "lastNObservations": "1",
+    }
+
+
+@pytest.mark.parametrize("key", ["M.DE", "D+M.DE"])
+def test_data_both_bounds_are_sent(quarters: RowService, key: str) -> None:
+    """This function checks that a query for daily or monthly series sends both bounds."""
+    Bundesbank().data("BBEE1", key, start="2020-02", end="2020-03", last_n=1)
+    assert quarters.calls[-1][1] == {
+        "lang": "en",
+        "startPeriod": "2020-02-01",
+        "endPeriod": "2020-03-31",
+        "lastNObservations": "1",
+    }
+
+
 def test_data_bad_key(client: Bundesbank) -> None:
     """This function checks that a malformed key is an error."""
     with pytest.raises(ValueError, match="not a series key"):
@@ -382,6 +473,52 @@ def test_series_several_ids(client: Bundesbank, service: FakeService) -> None:
     assert isinstance(polars, pl.DataFrame)
 
 
+def test_series_ids_that_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This function checks that a series covered by two ids comes once, and that the ids keep their order."""
+    rows = RowService("BBEX3", ["BBK_STD_FREQ", "BBK_STD_AREA"])
+    for key in ("M.US", "M.JP"):
+        rows.publish(key, ["2026-10", "2026-11"])
+    monkeypatch.setattr(
+        Bundesbank, "_request", lambda _self, path, params=(), **_: rows.request(path)
+    )
+    ids = ["BBEX3.M.US", "BBEX3.M.", "BBEX3.M.US"]
+    long = Bundesbank().series(ids)
+    assert list(zip(long["key"], long["time_period"], strict=True)) == [
+        ("BBEX3.M.US", "2026-10"),
+        ("BBEX3.M.US", "2026-11"),
+        ("BBEX3.M.JP", "2026-10"),
+        ("BBEX3.M.JP", "2026-11"),
+    ]
+    tidy = Bundesbank().series(ids, tidy=True)
+    assert tidy["bbk_std_area"].tolist() == ["US", "US", "JP", "JP"]
+    wide = Bundesbank().series(ids, wide=True)
+    assert wide.columns.tolist() == ["date", "BBEX3.M.JP", "BBEX3.M.US"]
+
+
+def test_series_drops_only_equal_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This function checks that series with equal values, and one observation with two values, keep all their rows."""
+    answers = {
+        "BBAA1": "BBK_STD_FREQ,TIME_PERIOD,OBS_VALUE\nX,M,2026-11,1.5\n",
+        "BBAA2": "BBK_STD_FREQ,TIME_PERIOD,OBS_VALUE\nX,M,2026-11,1.5\n",
+    }
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda _self, path, *_, **__: "DATAFLOW," + answers[path.split("/")[1]],
+    )
+    client = Bundesbank()
+    # The tidy rows are equal, but they belong to series of two dataflows.
+    assert len(client.series(["BBAA1.M", "BBAA2.M"], tidy=True)) == 2
+    values = iter(["1.5", "1.6"])
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda *_, **__: "DATAFLOW," + answers["BBAA1"].replace("1.5", next(values)),
+    )
+    # The value was revised between the two requests: both rows are shown.
+    assert client.series(["BBAA1.M", "BBAA1.M"])["obs_value"].tolist() == [1.5, 1.6]
+
+
 def test_series_nothing(client: Bundesbank) -> None:
     """This function checks that no observations give an empty frame and no ids are an error."""
     assert client.series("BBEX3.Q.X.EUR.BB.AC.000").empty
@@ -405,6 +542,17 @@ def test_availability(client: Bundesbank, service: FakeService) -> None:
     assert (row["first_period"], row["last_period"]) == ("1999-01", "2026-11")
     assert row["last_date"] == pd.Timestamp("2026-11-01")
     assert row["last_value"] == pytest.approx(1.17)
+
+
+def test_availability_of_the_real_time_dataflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that availability reads the unit from UNIT and UNIT_MULT as well."""
+    text = fixture_text("firstlast_en.csv").replace("BBK_UNIT", "UNIT")
+    monkeypatch.setattr(Bundesbank, "_request", lambda *_args, **_kwargs: text)
+    avail = Bundesbank().availability("BBKRT", "M")
+    assert avail["unit"].tolist() == ["JPY", "USD"]
+    assert avail["unit_mult"].tolist() == ["0", "6"]
 
 
 def test_availability_german_titles(service: FakeService) -> None:

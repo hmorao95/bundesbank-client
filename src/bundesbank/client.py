@@ -34,13 +34,14 @@ SDMX parsing (dataflow lists, structure messages, SDMX-CSV, the wide and tidy
 reshapes) comes from :mod:`wrapkit.sdmx`. What is the Bundesbank's own stays
 here: its SDMX-CSV uses ``;`` between fields when the answer is in German
 (:func:`_comma_csv`), its period bounds must match a series' frequency
-(:func:`_bounds` sends days), its unit attributes are ``BBK_UNIT`` and
-``BBK_UNIT_MULT``, and its errors are small JSON documents.
+(:func:`_bounds` gives days), its unit attributes are ``BBK_UNIT`` and
+``BBK_UNIT_MULT`` (``UNIT`` and ``UNIT_MULT`` in the real-time dataflow), and
+its errors are small JSON documents.
 
 The command-line interface over the client is in :mod:`bundesbank.cli`.
 
 Data source (no API key needed):
-    https://www.bundesbank.de/en/statistics/time-series-databases
+    https://api.statistiken.bundesbank.de/rest
 
 Example:
     >>> from bundesbank import Bundesbank
@@ -85,11 +86,20 @@ from bundesbank.incremental import (
     _LOOKBACK_DAYS,  # For the default look-back window
     _apply_update,  # For merging fresh rows into the CSV
     _checked,  # For checking a stored extract's shape
+    _cut_short,  # For the series a window would cut
+    _full_ids,  # For writing every key of an extract as a full id
+    _key_prefix,  # For how a stored extract spells its keys
     _key_value,  # For an extract's key and value columns
     _left_out,  # For attribute columns only one side has
     _lookback_start,  # For where the look-back re-fetch starts
+    _names,  # For naming series in the log
     _no_wide,  # For refusing the wide shape in updates
     _numeric,  # For the value columns read as numbers
+    _replace,  # For writing a repaired extract
+    _revised,  # For leaving out rows that only got a unit
+    _series,  # For the series of each row
+    _series_keys,  # For the keys that ask for some series alone
+    _stored_rows,  # For reading a stored extract
     _with_blank,  # For adding an attribute column without values
 )
 from bundesbank.keys import (
@@ -99,12 +109,17 @@ from bundesbank.keys import (
     _flow_id,  # For checking dataflow references
     split_series_id,  # For splitting series ids
 )
-from bundesbank.periods import _bounds  # For the period bounds sent
+from bundesbank.periods import (
+    _bounds,  # For the period bounds sent
+    _sends_end,  # For whether the service applies the end
+)
 from bundesbank.sdmx_data import (
     _DATE,  # For the date column
     _DIST,  # For the polars install hint
     _KEY,  # For the key column
     _PERIOD,  # For the period column
+    _PLAIN_UNIT,  # For the unit column of the real-time dataflow
+    _PLAIN_UNIT_MULT,  # For its unit multiplier column
     _SOURCE,  # For the source named in errors
     _UNIT,  # For the unit column
     _UNIT_MULT,  # For the unit multiplier column
@@ -113,6 +128,7 @@ from bundesbank.sdmx_data import (
     _long,  # For the typed long frame
     _shaped,  # For reshaping as asked
     _to_tidy,  # For the tidy shape
+    _until,  # For applying an end that cannot be sent
 )
 
 if TYPE_CHECKING:
@@ -135,17 +151,23 @@ _PACKAGE = "bundesbank"
 BASE_URL = "https://api.statistiken.bundesbank.de/rest"
 
 # Where the service is documented.
-_HELP_PAGE = "https://www.bundesbank.de/en/statistics/time-series-databases/help-for-sdmx-web-service"
+_HELP_PAGE = "https://statistiken.bundesbank.de/statistiken-en/help-991452?article=bundesbank-sdmx-web-service-api-991448"
+
+# The terms of use of the website and the statistics.
+_TERMS_PAGE = (
+    "https://www.bundesbank.de/en/homepage/user-information/terms-of-use-642972"
+)
 
 #: The request limit this client keeps to. The Bundesbank publishes no limit
-#: (its SDMX help pages and terms of use, read 2026-12-11, name none), so the
+#: (its SDMX help page and terms of use name none), so the
 #: client keeps a conservative 30 requests a minute, one every two seconds.
 #: Every client in the process shares it.
 RATE_LIMIT = RateLimit(
     per_minute=30,
     source=(
-        f"no published limit ({_HELP_PAGE} and the terms of use, read "
-        "2026-12-11); a conservative 30 a minute"
+        f"no published limit ({_HELP_PAGE}, read 2026-12-26, and the terms of "
+        f"use, {_TERMS_PAGE}, read 2026-12-11, name none); a conservative 30 a "
+        "minute"
     ),
 )
 
@@ -398,8 +420,8 @@ class Bundesbank(BaseClient):
             msg = (
                 f"The Bundesbank answered {label} with a bot challenge (HTTP "
                 f"{resp.status_code}). This client does not try to pass it; "
-                "try later, or download the data from "
-                "https://www.bundesbank.de/en/statistics/time-series-databases."
+                "try later, or download the data from the time-series databases "
+                "on the Bundesbank's website, https://www.bundesbank.de/."
             )
             raise BotChallengeError(msg)
         if resp.status_code >= 400 and resp.status_code != 404:  # ruff: ignore[magic-value-comparison] - HTTP error statuses
@@ -652,12 +674,15 @@ class Bundesbank(BaseClient):
         firsts, lasts = _count(first_n, "first_n"), _count(last_n, "last_n")
         fid = _flow_id(flow).upper()  # the ids are upper case; the service ignores case
         text_key = self._key(flow, key)
+        # An end that cannot be sent is applied to the answer, and with it the
+        # counts, which are of the observations between the bounds.
+        cut = hi if hi and not _sends_end(text_key, alone=lo is None) else None
         params = [("lang", self.lang)]
         for name, value in (
             ("startPeriod", lo),
-            ("endPeriod", hi),
-            ("firstNObservations", firsts),
-            ("lastNObservations", lasts),
+            ("endPeriod", None if cut else hi),
+            ("firstNObservations", None if cut else firsts),
+            ("lastNObservations", None if cut else lasts),
         ):
             if value is not None:
                 params.append((name, value))
@@ -666,7 +691,7 @@ class Bundesbank(BaseClient):
         )
         frame = _long(body)
         _log.info("%s/%s: fetched %d rows", fid, text_key, len(frame))
-        return frame
+        return _until(frame, cut, first_n, last_n) if cut and len(frame) else frame
 
     @overload
     def data(
@@ -726,11 +751,16 @@ class Bundesbank(BaseClient):
         ``wide=True`` pivots to ``date`` plus one column per series key;
         ``tidy=True`` returns the long shape shared with the other wrappers:
         ``date``, the key's dimensions, ``value`` and ``unit`` (``BBK_UNIT``
-        with ``BBK_UNIT_MULT`` folded in: ``EUR millions``).
+        with ``BBK_UNIT_MULT`` folded in: ``EUR millions``; the real-time
+        dataflow calls them ``UNIT`` and ``UNIT_MULT``).
 
         A query that matches nothing (HTTP 404) returns an empty frame. Both
         period bounds are inclusive; a coarser label covers its whole period
         (``end="2024"`` includes 2024-12-31), whatever the series' frequency.
+        The service fails when a quarterly or weekly query has both bounds,
+        and goes past the end when the key leaves the frequency open. In
+        these cases the end is not sent but applied to the answer, which
+        keeps the periods that begin on or before it.
 
         Args:
             flow (str): The dataflow, ``BBEX3`` (or ``BBK,BBEX3``).
@@ -811,7 +841,9 @@ class Bundesbank(BaseClient):
         The Bundesbank quotes a series by its full id, the dataflow and the
         key: ``BBEX3.D.USD.EUR.BB.AC.000``. Each id is one request. The
         frames are those of :meth:`data`, except that ``key`` (and so each
-        wide column) is the full id.
+        wide column) is the full id, and that the rows follow the order of
+        the ids. Of the rows that several ids bring, those equal in every
+        column are kept once, where they come first.
 
         Args:
             series_id (str | Sequence[str]): One id or several (a key part
@@ -851,6 +883,12 @@ class Bundesbank(BaseClient):
                 long[_KEY] = f"{flow.upper()}." + long[_KEY].astype(str)
             frames.append(long)
         found = [f for f in frames if not f.empty]
+        if len(found) > 1:
+            # Two ids can cover one series. Only rows that are equal in every
+            # column, the full id among them, are repeats.
+            repeated = pd.concat(found, keys=range(len(found))).duplicated()
+            found = [f[~repeated.loc[n].to_numpy()] for n, f in enumerate(found)]
+            found = [f for f in found if not f.empty]
         if tidy and found:
             # Each dataflow has its own dimensions: reshape them one by one.
             frame = pd.concat([_to_tidy(f) for f in found], ignore_index=True)
@@ -891,8 +929,8 @@ class Bundesbank(BaseClient):
                 {
                     "key": key_text,
                     "title": _attr(last, title, "bbk_title"),
-                    "unit": _attr(last, _UNIT),
-                    "unit_mult": _attr(last, _UNIT_MULT),
+                    "unit": _attr(last, _UNIT, _PLAIN_UNIT),
+                    "unit_mult": _attr(last, _UNIT_MULT, _PLAIN_UNIT_MULT),
                     "first_period": first[_PERIOD],
                     "last_period": last[_PERIOD],
                     "first_date": first[_DATE],
@@ -1035,7 +1073,8 @@ class Bundesbank(BaseClient):
         :meth:`data` and returns the rows whose key (series key and date; in
         the tidy shape the dimensions and date) is not in ``existing``, plus,
         with ``include_revisions``, rows whose values have since changed. Pass
-        ``start`` to limit the fetch.
+        ``start`` to limit the fetch; a series new to the extract then comes
+        without its earlier rows.
 
         Args:
             existing (pd.DataFrame | str | Path): The prior extract (long or
@@ -1063,6 +1102,10 @@ class Bundesbank(BaseClient):
                 else existing
             )
             _checked(prior, source, tidy=tidy)
+            if not tidy:
+                prefix = _key_prefix(prior, source, _flow_id(flow).upper())
+                prior = _full_ids(prior, prefix)
+                fresh[_KEY] = prefix + fresh[_KEY].astype(str)
         if not tidy and (left_out := _left_out(prior, fresh)):
             # An attribute that only one side has is missing on the other.
             fresh = _with_blank(fresh, left_out[0])
@@ -1088,15 +1131,28 @@ class Bundesbank(BaseClient):
 
         On the first run the full extract is written. Later runs re-fetch a
         look-back window: from ``lookback_days`` (730 by default) before the
-        earliest of the series' last stored dates. The rows are upserted on
+        earliest of the series' last stored dates. A series in the answer that
+        the file does not hold, such as a newly published vintage of a
+        real-time indicator or a code added to the key, is fetched whole,
+        alone, in a further request (seldom more than one), and stored from
+        the file's first date on; a warning in the log tells when it begins
+        earlier. A series stored in the tidy shape without the unit that the
+        service sends is fetched in the same way. The rows are upserted on
         the key (series key and date; in the tidy shape the dimensions and
         date): new rows are appended, changed values overwrite stale ones,
         and stored history is kept. An unchanged file is left untouched. An
-        explicit ``start`` replaces the look-back. The update is wrapkit's
+        explicit ``start`` replaces the look-back and is kept for new series
+        too; a warning in the log then names those it cuts. A new series
+        without rows in the window is not noticed: after widening the key, run
+        once with the file's first date as ``start``. The update is wrapkit's
         ``update_frame``: the file is sorted by the key from the first run on
         and has the same bytes on every run. Use the same key, filters,
         language and shape on every run: a stored file with other columns
-        raises ``wrapkit.incremental.SchemaChangeError``. The attribute
+        raises ``wrapkit.incremental.SchemaChangeError``. A long file saved
+        with :meth:`series` can be updated too, and keeps the full ids in
+        ``key``; rows that an earlier version stored a second time without the
+        dataflow are joined with them. A file with several dataflows cannot be
+        updated. The attribute
         columns the service leaves out when no fetched observation uses them
         (``obs_status``) do not count: those rows get a missing value.
 
@@ -1110,19 +1166,115 @@ class Bundesbank(BaseClient):
                 ``end``, ``tidy``, ...); not ``wide``.
 
         Returns:
-            pd.DataFrame: The rows newly added or revised; empty when the file
-            was already up to date.
+            pd.DataFrame: The rows newly added or revised, without those that
+            only got their unit; empty when the file was already up to date.
         """
         path = Path(path)
         tidy = bool(kwargs.get("tidy"))
         _no_wide(kwargs)
-        options = {k: v for k, v in kwargs.items() if k not in {"tidy", "as_polars"}}
-        stored = path.exists() and path.stat().st_size > 0
-        if stored and options.get("start") is None:
+        options = dict(kwargs)
+        chosen = options.get("start") is not None
+        if not (path.exists() and path.stat().st_size > 0):
+            fresh = self._fetch(flow, key, options)
+            if fresh.empty:
+                _log.info("Nothing to write to %s", path)
+                return fresh
+            return _apply_update(path, fresh, tidy=tidy)
+        prior = _checked(_stored_rows(path), path, tidy=tidy)
+        prefix = "" if tidy else _key_prefix(prior, path, _flow_id(flow).upper())
+        if prefix:
+            stored, prior = prior, _full_ids(prior, prefix)
+            if prior is not stored:
+                _replace(path, prior)
+                _log.warning(
+                    "%s had keys with and without '%s'; all have it now, and of %d "
+                    "rows stored twice the one fetched later is kept.",
+                    path, prefix, len(stored) - len(prior),
+                )  # fmt: skip
+            prior[_KEY] = prior[_KEY].str.removeprefix(prefix)
+        if not chosen:
             options["start"] = _lookback_start(path, lookback_days, tidy=tidy)
-        long = self.data(flow, key, **options)
-        fresh = _to_tidy(long) if tidy else long
-        if fresh.empty and not stored:
-            _log.info("Nothing to write to %s", path)
+        fresh = self._fetch(flow, key, options)
+        fresh = self._completed(path, prior, flow, fresh, options, chosen=chosen)
+        if prefix and not fresh.empty:
+            fresh[_KEY] = prefix + fresh[_KEY].astype(str)
+        changes = _apply_update(path, fresh, tidy=tidy)
+        return _revised(changes, prior) if tidy else changes
+
+    def _completed(
+        self,
+        path: Path,
+        prior: pd.DataFrame,
+        flow: str,
+        fresh: pd.DataFrame,
+        options: Mapping[str, Any],
+        *,
+        chosen: bool,
+    ) -> pd.DataFrame:
+        """
+        This method replaces the rows of series that a window cuts by their rows from the file's first date on.
+
+        They are asked for without a start, so that the log can tell when a
+        new series begins before the file does.
+
+        Args:
+            path (Path): The stored CSV, for the log.
+            prior (pd.DataFrame): Its rows, with keys as :meth:`data` writes
+                them.
+            flow (str): The dataflow.
+            fresh (pd.DataFrame): The rows fetched for the window.
+            options (Mapping[str, Any]): The :meth:`data` arguments they were
+                fetched with.
+            chosen (bool): Whether the caller chose the start. It is then
+                kept, and a warning names the series it cuts.
+
+        Returns:
+            pd.DataFrame: The rows to store.
+        """
+        tidy = bool(options.get("tidy"))
+        day, _ = _bounds(options.get("start"), None)
+        series = _cut_short(prior, fresh, day, tidy=tidy)
+        if not series:
             return fresh
-        return _apply_update(path, fresh, tidy=tidy)
+        first = pd.to_datetime(prior[_DATE], format="ISO8601").min()
+        if chosen:
+            if not pd.Timestamp(day) > first:
+                return fresh
+            _log.warning(
+                "Series new to %s, or without a unit there: %s. The start you "
+                "gave leaves out their earlier rows; update once with start='%s' "
+                "to store them.",
+                path, _names(series), first.date(),
+            )  # fmt: skip
+            return fresh
+        _log.info(
+            "Series new to %s, or without a unit there: %s. Reading them whole",
+            path, _names(series),
+        )  # fmt: skip
+        stored = set(_series(prior, tidy=tidy))
+        answers = [
+            self._fetch(flow, key, {**options, "start": None})
+            for key in _series_keys(series, stored - set(series))
+        ]
+        answers = [f for f in answers if not f.empty]
+        whole = pd.concat(answers, ignore_index=True) if answers else fresh.iloc[:0]
+        names = _series(whole, tidy=tidy)
+        if lost := sorted(set(series) - set(names)):
+            _log.warning(
+                "The Bundesbank sent no rows for %s; the next update of %s asks for "
+                "them again.",
+                _names(lost), path,
+            )  # fmt: skip
+        begin = min(first, pd.Timestamp(day))
+        kept = names.isin(series) & ~(whole[_DATE] < begin)
+        early = names.isin(set(series) - stored) & ~kept
+        if early.any():
+            _log.warning(
+                "New to %s: %s. Their rows before %s are left out, because the file "
+                "begins there; update once with start='%s' to store them.",
+                path, _names(sorted(set(names[early]))), begin.date(),
+                whole.loc[early, _DATE].min().date(),
+            )  # fmt: skip
+        rest = fresh[~_series(fresh, tidy=tidy).isin(series)]
+        frames = [f for f in (rest, whole[kept]) if not f.empty]
+        return pd.concat(frames, ignore_index=True) if frames else rest

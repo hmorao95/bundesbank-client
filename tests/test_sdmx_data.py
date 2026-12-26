@@ -59,6 +59,13 @@ def test_tidy_keeps_existing_unit_mult() -> None:
     assert sdmx_data._to_tidy(long)["unit"].tolist()[0] == "JPY thousands"
 
 
+def test_tidy_unit_of_the_real_time_dataflow() -> None:
+    """This function checks that the tidy unit is read from UNIT and UNIT_MULT when the answer has no BBK_UNIT."""
+    text = fixture_text("firstlast_en.csv").replace("BBK_UNIT", "UNIT")
+    tidy = sdmx_data._to_tidy(sdmx_data._long(text))
+    assert tidy["unit"].tolist() == ["JPY", "JPY", "USD", "USD millions"]
+
+
 def test_attr_missing() -> None:
     """This function checks that a missing attribute gives None."""
     assert sdmx_data._attr(pd.Series({"a": float("nan")}), "a", "b") is None

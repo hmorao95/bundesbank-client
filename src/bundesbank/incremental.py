@@ -3,19 +3,26 @@ This module handles incremental CSV updates: the look-back window and the upsert
 
 The update itself (reading the stored extract, picking new and revised rows,
 the upsert and the write) is :func:`wrapkit.incremental.update_frame`; the
-look-back start, the checks on a stored extract's shape and the attribute
-columns an answer leaves out stay here. No HTTP: the client fetches, these
-helpers merge.
+look-back start, the series whose history a window cuts, the checks on a
+stored extract's shape and the attribute columns an answer leaves out stay
+here. No HTTP: the client fetches, these helpers merge.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import numbers  # For accepting numpy integers where ints are
+import os  # For the rights of a folder on Windows
+import secrets  # For the name of a folder no one else uses
+import shutil  # For removing that folder
 from typing import TYPE_CHECKING, Any  # For type-only imports and loose arguments
 
 import pandas as pd  # For reading the stored dates and CSV
 from wrapkit import sdmx  # For the dimension columns
-from wrapkit.incremental import update_frame  # For the upsert and the write
+from wrapkit.incremental import (
+    select_new,  # For telling revised values from added units
+    update_frame,  # For the upsert and the write
+    upsert,  # For joining the rows of two spellings of a key
+)
 from wrapkit.log import package_logger  # For the package's logger
 
 from bundesbank.sdmx_data import (
@@ -29,7 +36,11 @@ from bundesbank.sdmx_data import (
 if TYPE_CHECKING:
     # Imported only for type checking; used purely in annotations.
     import datetime as dt  # For date bounds in annotations
-    from collections.abc import Mapping, Sequence  # For argument and column types
+    from collections.abc import (
+        Iterable,  # For the stored series
+        Mapping,  # For the data arguments
+        Sequence,  # For the series and column lists
+    )
     from pathlib import Path  # For the stored CSV's path type
 
 # The tidy shape's compared columns.
@@ -46,6 +57,9 @@ _ENGLISH = "_eng"
 
 # Days re-fetched before the earliest last stored date on an update.
 _LOOKBACK_DAYS = 730
+
+# The most series a log line names.
+_MAX_NAMES = 5
 
 # The package logger (shared with the client and the CLI).
 _log = package_logger("bundesbank")
@@ -88,6 +102,227 @@ def _lookback_start(path: Path, days: int, *, tidy: bool) -> dt.date | None:
     if last.empty:
         return None
     return (last.min() - pd.Timedelta(days=days)).date()
+
+
+def _stored_rows(path: Path) -> pd.DataFrame:
+    """
+    This function reads a stored extract as text.
+
+    Args:
+        path (Path): The stored CSV (it exists and is not empty).
+
+    Returns:
+        pd.DataFrame: The rows; only an empty field is missing (``NA`` is a
+        code).
+    """
+    return pd.read_csv(path, dtype=str, keep_default_na=False, na_values=[""])
+
+
+def _key_prefix(prior: pd.DataFrame, source: str | Path, flow: str) -> str:
+    """
+    This function returns what the keys of a stored long extract carry before the series key.
+
+    ``series`` writes the full Bundesbank id in ``key``
+    (``BBEX3.D.USD.EUR.BB.AC.000``), ``data`` the key without the dataflow
+    (``D.USD.EUR.BB.AC.000``). Fetched rows take the spelling of the file, or
+    every one of them would count as new.
+
+    Args:
+        prior (pd.DataFrame): The stored rows.
+        source (str | Path): Their file (or a description of them).
+        flow (str): The dataflow being updated, in upper case.
+
+    Returns:
+        str: ``BBEX3.`` for full ids, also when only some of the keys are, an
+        empty text otherwise.
+
+    Raises:
+        ValueError: If the extract has full ids of another dataflow.
+    """
+    dims = sdmx.dimension_columns(prior)
+    if not dims:
+        return ""
+    # A key begins with the code of the first dimension, a full id with the
+    # dataflow.
+    rows = prior[[_KEY, dims[0]]].dropna().astype(str).drop_duplicates()
+    heads = rows[_KEY].str.partition(".")[0]
+    flows = set(heads.where(heads != rows[dims[0]], ""))
+    if flows <= {""}:
+        return ""
+    if flows <= {flow, ""}:
+        return f"{flow}."
+    msg = (
+        f"{source} holds series of {', '.join(sorted(flows - {''}))}, saved with "
+        f"series(); an update keeps the series of one dataflow, here {flow}. Give "
+        "update_csv() the name of a new file for them: it fetches them whole."
+    )
+    raise ValueError(msg)
+
+
+def _full_ids(prior: pd.DataFrame, prefix: str) -> pd.DataFrame:
+    """
+    This function writes every key of a long extract with the dataflow, each observation once.
+
+    Versions up to 0.3.0 updated a file saved with ``series`` under the key
+    without the dataflow, so its last two years were stored a second time.
+    Those rows were fetched after the others and are the ones kept.
+
+    Args:
+        prior (pd.DataFrame): The stored rows.
+        prefix (str): What :func:`_key_prefix` returned for them.
+
+    Returns:
+        pd.DataFrame: ``prior`` itself when every key has the prefix already.
+    """
+    full = prior[_KEY].str.startswith(prefix)
+    if full.all():
+        return prior
+    later = prior[~full]
+    later = later.assign(**{_KEY: prefix + later[_KEY]})
+    return upsert(prior[full], later, [_KEY, _DATE])
+
+
+def _replace(path: Path, frame: pd.DataFrame) -> None:
+    """
+    This function writes a CSV over a stored one, in one step.
+
+    The new file is written in a folder beside the old one and moved over it
+    when complete, so a failed write leaves the old one as it was. The folder is
+    not made with ``tempfile``: on Windows a file moved out of such a folder
+    stays closed to other accounts. As when a file is written in place, it keeps
+    its mode, a symbolic link goes on pointing to it, and a read-only or locked
+    file is refused.
+
+    Args:
+        path (Path): The stored CSV.
+        frame (pd.DataFrame): The rows to store.
+    """
+    target = path.resolve() if path.is_symlink() else path
+    # A read-only or locked file is refused here, under its own name.
+    with target.open("ab"):
+        pass
+    folder = target.with_name(f".bundesbank-{secrets.token_hex(8)}")
+    folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        whole = folder / target.name
+        frame.to_csv(whole, index=False, lineterminator="\n", encoding="utf-8")
+        shutil.copymode(target, whole)
+        whole.replace(target)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _dimensions(frame: pd.DataFrame, *, tidy: bool) -> list[str]:
+    """
+    This function returns the dimension columns of an extract.
+
+    Args:
+        frame (pd.DataFrame): Stored or fetched rows.
+        tidy (bool): Whether they are in the tidy shape.
+
+    Returns:
+        list[str]: The columns, in key order.
+    """
+    if tidy:
+        return [c for c in frame.columns if c not in {_DATE, *_TIDY_VALUES}]
+    return sdmx.dimension_columns(frame)
+
+
+def _series(frame: pd.DataFrame, *, tidy: bool) -> pd.Series:
+    """
+    This function names the series of each row by its key.
+
+    Args:
+        frame (pd.DataFrame): Stored or fetched rows.
+        tidy (bool): Whether they are in the tidy shape, where the dimensions
+            joined by dots give the key.
+
+    Returns:
+        pd.Series: The keys, same index.
+    """
+    if not tidy:
+        return frame[_KEY]
+    first, *others = _dimensions(frame, tidy=True)
+    codes = frame[[first, *others]].fillna("").astype(str)
+    return codes[first].str.cat(codes[others], sep=".")
+
+
+def _cut_short(
+    prior: pd.DataFrame, fresh: pd.DataFrame, start: str | None, *, tidy: bool
+) -> list[str]:
+    """
+    This function lists the series of an answer whose earlier rows the stored extract lacks.
+
+    The rows before ``start`` are in the file for a series it holds. A series
+    that is new to it (a newly published vintage of a real-time indicator, a
+    code added to the key) would be stored from ``start`` on only. In the tidy
+    shape, a series stored without the unit that the answer has would get it
+    from ``start`` on only: versions up to 0.3.0 left out the unit of the
+    real-time dataflow.
+
+    Args:
+        prior (pd.DataFrame): The stored rows, as text.
+        fresh (pd.DataFrame): The rows fetched from ``start`` on.
+        start (str | None): The start asked for.
+        tidy (bool): Whether both are in the tidy shape.
+
+    Returns:
+        list[str]: The series keys, sorted; none when ``start`` is ``None``, or
+        when the two have other dimensions (the update refuses that).
+    """
+    if start is None or fresh.empty:
+        return []
+    if _dimensions(prior, tidy=tidy) != _dimensions(fresh, tidy=tidy):
+        return []
+    then, now = _series(prior, tidy=tidy), _series(fresh, tidy=tidy)
+    cut = set(now) - set(then)
+    if tidy:
+        cut |= set(then[prior["unit"].isna()]) & set(now[fresh["unit"].notna()])
+    return sorted(cut)
+
+
+def _series_keys(series: Iterable[str], others: Iterable[str]) -> list[str]:
+    """
+    This function builds the fewest keys it can that ask for some series and for none of the others.
+
+    ``+`` in two parts of a key asks for every combination, so a series
+    joins the key before it only when no combination is one of the others.
+
+    Args:
+        series (Iterable[str]): The series asked for, as single keys.
+        others (Iterable[str]): Series to leave out, such as those stored in
+            full.
+
+    Returns:
+        list[str]: The keys (``M.2026.11+12.23+30``).
+    """
+    left_out = [o.split(".") for o in others]
+    keys: list[list[set[str]]] = []
+    for codes in (s.split(".") for s in series):
+        if keys:
+            joined = [k | {c} for k, c in zip(keys[-1], codes, strict=True)]
+            if not any(
+                all(c in j for c, j in zip(o, joined, strict=True)) for o in left_out
+            ):
+                keys[-1] = joined
+                continue
+        keys.append([{c} for c in codes])
+    return [".".join("+".join(sorted(part)) for part in key) for key in keys]
+
+
+def _names(series: Sequence[str]) -> str:
+    """
+    This function lists series for a log line.
+
+    Args:
+        series (Sequence[str]): Their keys.
+
+    Returns:
+        str: The first few, and the number of the others.
+    """
+    named = ", ".join(series[:_MAX_NAMES])
+    others = len(series) - _MAX_NAMES
+    return f"{named} and {others} more" if others > 0 else named
 
 
 def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFrame:
@@ -140,6 +375,28 @@ def _apply_update(path: Path, fresh: pd.DataFrame, *, tidy: bool) -> pd.DataFram
             len(result.changes), path, result.rows,
         )  # fmt: skip
     return result.changes
+
+
+def _revised(changes: pd.DataFrame, prior: pd.DataFrame) -> pd.DataFrame:
+    """
+    This function leaves out of the changes to a tidy extract the rows that only got their unit.
+
+    Versions up to 0.3.0 stored the real-time dataflow without units. Filling
+    them in changes every row of such a file, but no value.
+
+    Args:
+        changes (pd.DataFrame): The rows added or changed by an update.
+        prior (pd.DataFrame): The rows stored before it, as text.
+
+    Returns:
+        pd.DataFrame: The rows that are new or have another value or unit.
+    """
+    bare = prior[prior["unit"].isna()]
+    if changes.empty or bare.empty:
+        return changes
+    keys, _ = _key_value(changes, tidy=True)
+    bare = bare.assign(value=bare["value"].astype("float64"))
+    return select_new(changes, bare, keys, ["value"])
 
 
 def _left_out(

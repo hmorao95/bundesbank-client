@@ -15,8 +15,8 @@
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](https://keepachangelog.com)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://opensource.org/license/mit)
 
-A small, typed Python wrapper for the
-[Deutsche Bundesbank's time-series database](https://www.bundesbank.de/en/statistics/time-series-databases).
+A small, typed Python wrapper for the time-series database of the
+[Deutsche Bundesbank](https://www.bundesbank.de/).
 
 The Bundesbank publishes its statistics through a keyless SDMX REST API
 (`https://api.statistiken.bundesbank.de/rest`): exchange rates, interest
@@ -71,6 +71,9 @@ uv run bundesbank dataflows --search exchange
 
 # The daily euro reference rate against the dollar since 2024, saved to outputs/
 uv run bundesbank series BBEX3.D.USD.EUR.BB.AC.000 --start 2024 --out usd.csv
+
+# Later: add the new and revised days to that file
+uv run bundesbank update-csv usd.csv BBEX3 D.USD.EUR.BB.AC.000
 ```
 
 A bare output filename is written into an `outputs/` folder in the current
@@ -145,8 +148,15 @@ label.
 inclusive, and a coarser label covers its whole period: `end="2025"` includes
 2025-12-31. The service itself refuses a bound coarser than a series'
 frequency (`startPeriod=2024` on a daily series is an error), so the client
-always sends days: `start="2024"` goes out as `2024-01-01`, `end="2024"` as
+sends days: `start="2024"` goes out as `2024-01-01`, `end="2024"` as
 `2024-12-31`. `parse_period(label)` converts a label on its own.
+
+The service does not apply every end given as a day. It fails (HTTP 500) when a
+quarterly or weekly query has both bounds, and it sends periods after the end
+when the key leaves the frequency open (`.DE...`, or no key). In these cases the
+client does not send the end but applies it to the answer: a period is kept when
+it begins on or before the end. Name the frequency in the key if you can: the
+answer is smaller.
 
 ### Units
 
@@ -154,14 +164,17 @@ The Bundesbank's attributes `BBK_UNIT` (`EUR`, `USD`, `%`) and
 `BBK_UNIT_MULT` (a power of ten: `6` is millions) say what the numbers are.
 The values are as published, not scaled. The tidy `unit` folds the two
 together: `EUR millions`, `USD`. The long frame keeps both as `bbk_unit` and
-`bbk_unit_mult`.
+`bbk_unit_mult`. The real-time dataflow `BBKRT` calls them `UNIT` and
+`UNIT_MULT` (`unit` and `unit_mult` in the long frame); its unit names the base
+year of an index (`2021=100`), which changes from one vintage to another.
 
 ## Output shapes
 
 ### Long output (the default)
 
-One row per series and observation, sorted by key, then date. The columns
-use the Bundesbank's ids in lower case:
+One row per series and observation, sorted by key, then date. `series` keeps the
+order of the ids you give it; if two of them cover the same series, rows equal in
+every column come once. The columns use the Bundesbank's ids in lower case:
 
 | Column | Holds |
 |---|---|
@@ -185,9 +198,10 @@ use the Bundesbank's ids in lower case:
 | `date` | the period start (`datetime64[ns]`) |
 | the key's dimensions | `bbk_std_freq`, `bbk_std_currency`, ... (string codes) |
 | `value` | float |
-| `unit` | `BBK_UNIT` with `BBK_UNIT_MULT` folded in (`EUR millions`), or `<NA>` |
+| `unit` | `BBK_UNIT` with `BBK_UNIT_MULT` folded in (`EUR millions`; in `BBKRT`, `UNIT` with `UNIT_MULT`), or `<NA>` |
 
-Rows are sorted by the dimensions, then date.
+Rows are sorted by the dimensions, then date (from `series`, in the order of the
+ids).
 
 ### Polars
 
@@ -203,28 +217,49 @@ With the extra installed (`bundesbank-client[polars]`), `as_polars=True` on
   default) before the earliest of the series' last stored dates, so a series
   that lags the others is re-read too. Pass `start` to choose the window
   yourself, or a larger `lookback_days` for older revisions.
+- A series in the answer that the file does not hold yet is fetched whole and
+  stored from the file's first date on: a code added to the key, or a vintage
+  published since the last run in the real-time dataflow `BBKRT`, which has one
+  series per publication date. If it begins before the file does, a warning in
+  the log gives the `start` that adds its earlier rows. A series that a tidy
+  file holds without the unit the service sends is fetched in the same way. That
+  takes one more request, for these series alone (several only when one key
+  cannot name them without naming others that are stored in full). If you chose
+  `start` yourself, it is kept, and a warning in the log names the series it
+  cuts.
+- A new series is noticed by its rows in the look-back window. One that ended
+  before the window is not: after widening the key, run once with the file's
+  first date as `start`.
 - Rows are upserted on the series key and date (in the tidy shape, the
   dimensions and date). A file with nothing to change is left untouched.
 - The update is wrapkit's `update_frame`: the file is sorted by that key from
   the first run on and has the same bytes on every run, and a stored file with
   other columns (another language, a column added by hand) raises
   `wrapkit.incremental.SchemaChangeError` instead of mixing rows.
+- A long file saved with `series` (`bundesbank series ... --out usd.csv`) can be
+  updated too, with the dataflow and the key of its series. Its `key` column
+  keeps the full ids. A file that an earlier version updated has some of its rows
+  under both spellings; the next update joins them and keeps the row fetched
+  later. A file with series of several dataflows is refused.
 - The service sends an attribute column only when an observation in the answer
   uses it: `obs_status` is absent when nothing is flagged. In the long shape
   the file keeps every attribute column it ever had, and a row whose answer
   came without the column has an empty field there.
 
-It returns only the new or revised rows. Use the same key and filters on
-every run. `new_observations(existing, flow, key, ...)` returns that delta
-for a DataFrame or CSV path without writing anything.
+It returns only the new or revised rows, not those that only got their unit. Use
+the same key and filters on every run. `new_observations(existing, flow, key, ...)` returns that delta
+for a DataFrame or CSV path without writing anything. It makes one request: with
+a `start`, a series new to the extract comes without its earlier rows.
 
 ## Request limits
 
 The Bundesbank publishes **no request limit** for its SDMX web service: its
-[help pages](https://www.bundesbank.de/en/statistics/time-series-databases/help-for-sdmx-web-service)
-and [terms of use](https://www.bundesbank.de/en/homepage/user-information/terms-of-use-642972)
-name none (read 11 December 2026). This client keeps a conservative limit of
-its own, defined as `bundesbank.RATE_LIMIT`:
+[help page](https://statistiken.bundesbank.de/statistiken-en/help-991452?article=bundesbank-sdmx-web-service-api-991448)
+(read 26 December 2026) and its
+[terms of use](https://www.bundesbank.de/en/homepage/user-information/terms-of-use-642972)
+(read 11 December 2026) name none, nor does the description of the interface that
+the API host offers (read 25 December 2026). This client keeps a conservative
+limit of its own, defined as `bundesbank.RATE_LIMIT`:
 
 - **30 requests a minute**, one every two seconds, counting every request to
   `api.statistiken.bundesbank.de` (metadata queries and retries too). The
@@ -276,7 +311,8 @@ uv run bundesbank data BBEX3 M.USD+JPY.EUR.BB.AC.A01 --start 2020 --end 2024 --t
 uv run bundesbank update-csv fx.csv BBEX3 M.USD+JPY.EUR.BB.AC.A01 --start 2000 --tidy
 ```
 
-`--dims` takes `DIMENSION=CODE` pairs separated by `;`. `series` takes one id
+`--dims` takes `DIMENSION=CODE` pairs separated by `;`, with several codes of a
+dimension joined by `+` (naming it twice is an error). `series` takes one id
 or several separated by commas. Printed long frames show the key, period,
 value, status, unit and multiplier; `--out` writes every column and picks the
 format from the suffix (`.csv`, `.xlsx`, `.parquet`, `.json`). `--lang de`

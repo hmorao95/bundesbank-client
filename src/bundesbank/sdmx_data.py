@@ -4,8 +4,8 @@ This module reads the service's SDMX-CSV data answers and builds the frame shape
 SDMX parsing (the SDMX-CSV reader, the wide and tidy reshapes) comes from
 :mod:`wrapkit.sdmx`. What is the Bundesbank's own stays here: its SDMX-CSV
 uses ``;`` between fields when the answer is in German (:func:`_comma_csv`),
-and its unit attributes are ``BBK_UNIT`` and ``BBK_UNIT_MULT``
-(:func:`_to_tidy`).
+and its unit attributes are ``BBK_UNIT`` and ``BBK_UNIT_MULT``, in the
+real-time dataflow ``UNIT`` and ``UNIT_MULT`` (:func:`_to_tidy`).
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -14,6 +14,7 @@ import csv  # For re-writing ";"-separated SDMX-CSV
 import io  # For reading and writing CSV text
 from typing import TYPE_CHECKING  # For type-only imports
 
+import pandas as pd  # For applying an end to an answer
 from wrapkit import sdmx  # For the column names and the typed frame
 from wrapkit.frames import as_polars as _to_polars  # For the polars conversion
 
@@ -21,7 +22,6 @@ from bundesbank.exceptions import BundesbankError  # For the error on a bad answ
 
 if TYPE_CHECKING:
     # Imported only for type checking; used purely in annotations.
-    import pandas as pd  # For the frame types in annotations
     import polars as pl  # For the polars return type
 
 # Distribution name, for the polars install hint.
@@ -40,6 +40,10 @@ _LABEL = sdmx.LABEL
 # The Bundesbank's unit attributes, in the long frame.
 _UNIT = "bbk_unit"
 _UNIT_MULT = "bbk_unit_mult"
+
+# The same attributes in the real-time dataflow (BBKRT).
+_PLAIN_UNIT = "unit"
+_PLAIN_UNIT_MULT = "unit_mult"
 
 
 def _comma_csv(text: str) -> str:
@@ -87,12 +91,39 @@ def _long(text: str) -> pd.DataFrame:
     return frame
 
 
+def _until(
+    frame: pd.DataFrame, end: str, first_n: int | None, last_n: int | None
+) -> pd.DataFrame:
+    """
+    This function applies an end and the observation counts to an answer that was asked for without them.
+
+    Args:
+        frame (pd.DataFrame): The typed long frame, sorted by key then date.
+        end (str): The last day; a period that begins later is dropped.
+        first_n (int | None): At most this many observations per series, from
+            the first.
+        last_n (int | None): At most this many, from the latest up to ``end``.
+
+    Returns:
+        pd.DataFrame: The rows (empty, without columns, when there are none).
+    """
+    kept = frame[~(frame[_DATE] > pd.Timestamp(end))]
+    if first_n is not None or last_n is not None:
+        series = kept.groupby(_KEY, sort=False)
+        kept = kept[
+            (series.cumcount() < (first_n or 0))
+            | (series.cumcount(ascending=False) < (last_n or 0))
+        ]
+    return pd.DataFrame() if kept.empty else kept.reset_index(drop=True)
+
+
 def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     """
     This function reshapes a long frame to the tidy shape.
 
     The unit is the ``BBK_UNIT`` attribute with ``BBK_UNIT_MULT`` (a power of
-    ten) folded in: ``EUR millions``.
+    ten) folded in: ``EUR millions``. An answer without ``BBK_UNIT`` (the
+    real-time dataflow) has it in ``UNIT`` and ``UNIT_MULT``.
 
     Args:
         frame (pd.DataFrame): The typed long frame.
@@ -102,11 +133,12 @@ def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     """
     # wrapkit.sdmx.to_tidy reads the multiplier from a column named unit_mult.
     renamed = (
-        frame.rename(columns={_UNIT_MULT: "unit_mult"})
-        if "unit_mult" not in frame.columns
+        frame.rename(columns={_UNIT_MULT: _PLAIN_UNIT_MULT})
+        if _PLAIN_UNIT_MULT not in frame.columns
         else frame
     )
-    return sdmx.to_tidy(renamed, unit=_UNIT, dims=sdmx.dimension_columns(frame))
+    unit = _UNIT if _UNIT in frame.columns else _PLAIN_UNIT
+    return sdmx.to_tidy(renamed, unit=unit, dims=sdmx.dimension_columns(frame))
 
 
 def _shaped(

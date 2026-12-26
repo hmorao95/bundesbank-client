@@ -28,11 +28,14 @@ Layout:
     `RateLimitError`.
   - `keys.py`: `AGENCY`, `KeySpec`, `split_series_id`, dataflow references
     (`_flow_id`) and the code checks against a structure.
-  - `periods.py`: `parse_period` and the day bounds (`_bounds`).
+  - `periods.py`: `parse_period`, the day bounds (`_bounds`) and whether the
+    service is left to apply the end (`_sends_end`).
   - `sdmx_data.py`: the CSV quirk (`_comma_csv`), the long, wide and tidy
     frames (`_long`, `_to_tidy`, `_shaped`) and the column names.
-  - `incremental.py`: the look-back start and the shape check around
-    `wrapkit.incremental.update_frame`, which `update_csv` runs on.
+  - `incremental.py`: the look-back start, the series whose history a window
+    cuts, the checks on a stored file (its shape, and whether `key` holds full
+    ids, as `series` writes them) around `wrapkit.incremental.update_frame`,
+    which `update_csv` runs on.
 - `tests/`: network-mocked pytest suite, one `test_<module>.py` per module,
   plus `test_live.py` (one test marked `live`). `fakes.py` holds the fake
   service and session; `conftest.py` the shared fixtures.
@@ -62,9 +65,10 @@ a User-Agent of its own) and overrides two documented hooks: `_check`
 
 What stays here: the request choke point and error handling (`client.py`),
 the Bundesbank's CSV quirk (`sdmx_data._comma_csv`), day bounds
-(`periods._bounds`), series ids (`keys.split_series_id`), the tidy unit from
-`BBK_UNIT`/`BBK_UNIT_MULT` (`sdmx_data._to_tidy`), `availability`, the
-look-back update (`incremental.py`) and the CLI (`cli.py`).
+(`periods._bounds`, and `sdmx_data._until` for an end that cannot be sent),
+series ids (`keys.split_series_id`), the tidy unit from
+`BBK_UNIT`/`BBK_UNIT_MULT` or `UNIT`/`UNIT_MULT` (`sdmx_data._to_tidy`),
+`availability`, the look-back update (`incremental.py`) and the CLI (`cli.py`).
 
 ## Setup
 
@@ -124,8 +128,12 @@ requests, a few seconds apart.
 
 ### Limits and terms
 
-- **No published rate limit.** The SDMX help pages (data and metadata
-  interface, read 2026-12-11) and the terms of use name none; there is no
+- **No published rate limit.** The SDMX help page and the terms of use name
+  none, nor does the OpenAPI description on the API host (read 2026-12-25). The
+  help pages' first address, under `www.bundesbank.de/en/statistics`, has
+  answered 404 since 2026-12-25 at the latest; the page is now
+  `https://statistiken.bundesbank.de/statistiken-en/help-991452?article=bundesbank-sdmx-web-service-api-991448`
+  (read 2026-12-26; it also lists the period form of each frequency). There is no
   `robots.txt` on the API host (404). `RATE_LIMIT = RateLimit(per_minute=30)`
   with throttle key `api.statistiken.bundesbank.de` is the client's own,
   conservative choice. No 429 and no bot challenge were seen; answers carry
@@ -180,10 +188,29 @@ requests, a few seconds apart.
   - `startPeriod`/`endPeriod` **must not be coarser than the series'
     frequency**: `startPeriod=2030` or `2026-12` on a daily series is 400
     "Period restriction ... does not match frequency D". A day works for a
-    monthly series. `_bounds` therefore always sends days (period start,
+    monthly series. `_bounds` therefore always gives days (period start,
     period end).
+  - **Both bounds as days are HTTP 500 for a quarterly series** (live,
+    2026-12-25, twice: `BBEE1/Q.DE.AAA.XY0AAA.R.AADTB.M00` with `2019-10-01` and
+    `2020-06-30`; once for a weekly series). Either day alone works, and so do
+    both as quarters (`2019-Q4`, `2020-Q2`); the weekly form was not tried.
+    Daily and monthly series take both days. **With the frequency left open the
+    end is wrong, without an error** (live, 2026-12-26): the same series as
+    `.DE.AAA.XY0AAA.R.AADTB.M00` with both days came up to `2021-Q2`. `_sends_end`
+    decides, and `_until` applies the end to the answer. Not known: annual and
+    half-yearly series with both days, and an open frequency with an end alone
+    (not sent either).
   - `firstNObservations` and `lastNObservations` work, also together
     (`=1&=1` gives each series' first and last observation: `availability`).
+  - The real-time dataflow `BBKRT` has one series per publication date: release
+    year, month and day are the last three dimensions
+    (`M.DE.S.P.CM1.PP000.R.I.2026.12.23`), and a key may leave them out. Each
+    vintage carries the whole history, and `startPeriod` cuts every one of them.
+    `update_csv` therefore asks for a new vintage a second time, without a start
+    (`_completed`); one key names several vintages with `+` in the year, the month
+    and the day (`2024+2025.01+12.23+30`, live, 2026-12-26: three vintages, each
+    whole within the bounds). Its unit attributes are `UNIT` and `UNIT_MULT`
+    (live, 2026-12-25); whether other dataflows use these names is not known.
   - `detail=nodata` with CSV gives an empty body; with `Accept:
     application/xml` (SDMX-ML generic data) it gives each series' key and
     attributes. `detail=serieskeyonly` gives keys only (XML). Not used: the

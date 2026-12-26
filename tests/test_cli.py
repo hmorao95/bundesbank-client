@@ -6,13 +6,16 @@ import sys  # For faking the arguments and streams
 from pathlib import Path  # For the temporary output paths
 
 import fire  # For running the CLI class through Fire
+import pandas as pd  # For the days published and for reading a CSV
 import pytest  # For raises checks and fixtures
 
 from bundesbank import cli  # For the CLI module under test
+from bundesbank.client import Bundesbank  # For patching the client's request
 from fakes import (
     DAILY,  # For the daily key
     MONTHLY,  # For the monthly key
     FakeService,  # For the fake service
+    RowService,  # For a service that applies the key and the bounds
 )
 
 
@@ -54,6 +57,20 @@ def test_cli_data_and_series(service: FakeService, tmp_path: Path) -> None:
     assert "No observations." in run_cli(["data", "BBEX3", "Q.X.EUR.BB.AC.000"])
 
 
+def test_cli_prints_the_real_time_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This function checks that a printed long frame shows the unit of the real-time dataflow."""
+    rows = RowService("BBKRT", ["BBK_STD_FREQ"], ("UNIT", "UNIT_MULT"))
+    rows.publish("M", ["2026-10"], unit="2021=100")
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda _self, path, params=(), **_: rows.request(path, params),
+    )
+    text = run_cli(["data", "BBKRT", "M"])
+    assert "unit unit_mult" in text
+    assert "2021=100" in text
+
+
 def test_cli_update_and_lang(service: FakeService, tmp_path: Path) -> None:
     """This function checks that update-csv writes new rows and that --lang reaches the query."""
     path = tmp_path / "fx.csv"
@@ -72,10 +89,40 @@ def test_cli_update_and_lang(service: FakeService, tmp_path: Path) -> None:
     assert service.calls[-1][1][0] == ("lang", "de")
 
 
+def test_cli_series_then_update(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that a file saved by the series command is kept current by update-csv."""
+    rows = RowService("BBEX3", ["BBK_STD_FREQ", "BBK_STD_AREA"])
+    rows.publish("D.US", pd.period_range("2023-01-02", "2026-12-15", freq="D"))
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda _self, path, params=(), **_: rows.request(path, params),
+    )
+    path = tmp_path / "usd.csv"
+    run_cli(["series", "BBEX3.D.US", "--out", str(path)])
+    rows.publish("D.US", ["2026-12-16"])
+    text = run_cli(["update-csv", str(path), "BBEX3", "D.US"])
+    assert text.startswith("Wrote 1 new/revised rows")
+    stored = pd.read_csv(path)
+    assert stored["key"].unique().tolist() == ["BBEX3.D.US"]
+    assert stored["date"].is_unique
+
+
 def test_cli_bad_dims(service: FakeService) -> None:
     """This function checks that a --dims entry without a code is an error."""
     with pytest.raises(ValueError, match="DIMENSION=CODE"):
         run_cli(["build-key", "BBEX3", "--dims", "BBK_STD_FREQ"])
+
+
+@pytest.mark.parametrize("second", ["BBK_STD_CURRENCY", " bbk_std_currency "])
+def test_cli_dimension_given_twice(service: FakeService, second: str) -> None:
+    """This function checks that a dimension named twice in --dims is an error that shows the form for several codes."""
+    dims = f"BBK_STD_CURRENCY=USD;{second}=JPY"
+    with pytest.raises(ValueError, match=r"twice.*BBK_STD_CURRENCY=USD\+JPY"):
+        run_cli(["build-key", "BBEX3", "--dims", dims])
+    assert not service.calls
 
 
 def test_main_error_exit(

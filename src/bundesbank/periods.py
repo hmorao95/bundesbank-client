@@ -2,8 +2,9 @@
 This module handles period labels and the period bounds sent to the service.
 
 The service refuses a bound coarser than a series' frequency, so
-:func:`_bounds` always sends days (the period's first day, the period's
-last day). Period labels are parsed by :mod:`wrapkit.sdmx`.
+:func:`_bounds` always gives days (the period's first day, the period's
+last day). It does not apply every end given as a day
+(:func:`_sends_end`). Period labels are parsed by :mod:`wrapkit.sdmx`.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -18,6 +19,12 @@ if TYPE_CHECKING:
     import datetime as dt  # For date bounds in annotations
 
 __all__ = ["parse_period"]
+
+# The frequencies whose queries take a start and an end together, as days.
+_BOTH_BOUNDS = frozenset({"D", "M"})
+
+# The first part of keys that leave the frequency open.
+_ANY_FREQUENCY = frozenset({"", "ALL"})
 
 
 def parse_period(label: str) -> pd.Timestamp:
@@ -38,6 +45,29 @@ def parse_period(label: str) -> pd.Timestamp:
         ValueError: If ``label`` is not a period label.
     """  # ruff: ignore[extraneous-docstring-exception] - raised by wrapkit.sdmx.parse_period
     return sdmx.parse_period(label)
+
+
+def _sends_end(key: str, *, alone: bool) -> bool:
+    """
+    This function tells whether the end of a query can be left to the service.
+
+    Daily and monthly queries take a start and an end. The service answers
+    HTTP 500 to a quarterly query whose bounds are both days (seen for a
+    weekly one too), though it takes either of them alone. When the key
+    leaves the frequency open, it answers with periods after the end: up to
+    2021-Q2 for an end of 2020-06-30.
+
+    Args:
+        key (str): The key; its first part is the frequency.
+        alone (bool): Whether the query has no start.
+
+    Returns:
+        bool: False when the end has to be applied to the answer.
+    """
+    named = set(key.partition(".")[0].upper().split("+"))
+    if not named.isdisjoint(_ANY_FREQUENCY):
+        return False
+    return alone or named <= _BOTH_BOUNDS
 
 
 def _bounds(
