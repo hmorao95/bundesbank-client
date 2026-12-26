@@ -87,6 +87,7 @@ from bundesbank.incremental import (
     _apply_update,  # For merging fresh rows into the CSV
     _checked,  # For checking a stored extract's shape
     _cut_short,  # For the series a window would cut
+    _full_ids,  # For writing every key of an extract as a full id
     _key_prefix,  # For how a stored extract spells its keys
     _key_value,  # For an extract's key and value columns
     _left_out,  # For attribute columns only one side has
@@ -94,6 +95,8 @@ from bundesbank.incremental import (
     _names,  # For naming series in the log
     _no_wide,  # For refusing the wide shape in updates
     _numeric,  # For the value columns read as numbers
+    _replace,  # For writing a repaired extract
+    _revised,  # For leaving out rows that only got a unit
     _series,  # For the series of each row
     _series_keys,  # For the keys that ask for some series alone
     _stored_rows,  # For reading a stored extract
@@ -1101,6 +1104,7 @@ class Bundesbank(BaseClient):
             _checked(prior, source, tidy=tidy)
             if not tidy:
                 prefix = _key_prefix(prior, source, _flow_id(flow).upper())
+                prior = _full_ids(prior, prefix)
                 fresh[_KEY] = prefix + fresh[_KEY].astype(str)
         if not tidy and (left_out := _left_out(prior, fresh)):
             # An attribute that only one side has is missing on the other.
@@ -1129,10 +1133,11 @@ class Bundesbank(BaseClient):
         look-back window: from ``lookback_days`` (730 by default) before the
         earliest of the series' last stored dates. A series in the answer that
         the file does not hold, such as a newly published vintage of a
-        real-time indicator or a code added to the key, is fetched from the
-        file's first stored date instead, alone, in a further request (seldom
-        more than one); so is one stored in the tidy shape without the unit
-        that the service sends. The rows are upserted on
+        real-time indicator or a code added to the key, is fetched whole,
+        alone, in a further request (seldom more than one), and stored from
+        the file's first date on; a warning in the log tells when it begins
+        earlier. A series stored in the tidy shape without the unit that the
+        service sends is fetched in the same way. The rows are upserted on
         the key (series key and date; in the tidy shape the dimensions and
         date): new rows are appended, changed values overwrite stale ones,
         and stored history is kept. An unchanged file is left untouched. An
@@ -1145,7 +1150,9 @@ class Bundesbank(BaseClient):
         language and shape on every run: a stored file with other columns
         raises ``wrapkit.incremental.SchemaChangeError``. A long file saved
         with :meth:`series` can be updated too, and keeps the full ids in
-        ``key``; one with several dataflows cannot. The attribute
+        ``key``; rows that an earlier version stored a second time without the
+        dataflow are joined with them. A file with several dataflows cannot be
+        updated. The attribute
         columns the service leaves out when no fetched observation uses them
         (``obs_status``) do not count: those rows get a missing value.
 
@@ -1159,8 +1166,8 @@ class Bundesbank(BaseClient):
                 ``end``, ``tidy``, ...); not ``wide``.
 
         Returns:
-            pd.DataFrame: The rows newly added or revised; empty when the file
-            was already up to date.
+            pd.DataFrame: The rows newly added or revised, without those that
+            only got their unit; empty when the file was already up to date.
         """
         path = Path(path)
         tidy = bool(kwargs.get("tidy"))
@@ -1176,6 +1183,14 @@ class Bundesbank(BaseClient):
         prior = _checked(_stored_rows(path), path, tidy=tidy)
         prefix = "" if tidy else _key_prefix(prior, path, _flow_id(flow).upper())
         if prefix:
+            stored, prior = prior, _full_ids(prior, prefix)
+            if prior is not stored:
+                _log.warning(
+                    "%s had keys with and without '%s'; all have it now, and of %d "
+                    "rows stored twice the one fetched later is kept.",
+                    path, prefix, len(stored) - len(prior),
+                )  # fmt: skip
+                _replace(path, prior)
             prior[_KEY] = prior[_KEY].str.removeprefix(prefix)
         if not chosen:
             options["start"] = _lookback_start(path, lookback_days, tidy=tidy)
@@ -1183,7 +1198,8 @@ class Bundesbank(BaseClient):
         fresh = self._completed(path, prior, flow, fresh, options, chosen=chosen)
         if prefix and not fresh.empty:
             fresh[_KEY] = prefix + fresh[_KEY].astype(str)
-        return _apply_update(path, fresh, tidy=tidy)
+        changes = _apply_update(path, fresh, tidy=tidy)
+        return _revised(changes, prior) if tidy else changes
 
     def _completed(
         self,
@@ -1197,6 +1213,9 @@ class Bundesbank(BaseClient):
     ) -> pd.DataFrame:
         """
         This method replaces the rows of series that a window cuts by their rows from the file's first date on.
+
+        They are asked for without a start, so that the log can tell when a
+        new series begins before the file does.
 
         Args:
             path (Path): The stored CSV, for the log.
@@ -1213,34 +1232,49 @@ class Bundesbank(BaseClient):
             pd.DataFrame: The rows to store.
         """
         tidy = bool(options.get("tidy"))
-        series, first = _cut_short(prior, fresh, options.get("start"), tidy=tidy)
+        day, _ = _bounds(options.get("start"), None)
+        series = _cut_short(prior, fresh, day, tidy=tidy)
         if not series:
             return fresh
+        first = pd.to_datetime(prior[_DATE], format="ISO8601").min()
         if chosen:
+            if not pd.Timestamp(day) > first:
+                return fresh
             _log.warning(
                 "Series new to %s, or without a unit there: %s. The start you "
                 "gave leaves out their earlier rows; update once with start='%s' "
                 "to store them.",
-                path, _names(series), first,
+                path, _names(series), first.date(),
             )  # fmt: skip
             return fresh
         _log.info(
-            "Series new to %s, or without a unit there: %s. Reading them from %s on",
-            path, _names(series), first,
+            "Series new to %s, or without a unit there: %s. Reading them whole",
+            path, _names(series),
         )  # fmt: skip
-        complete = set(_series(prior, tidy=tidy)) - set(series)
-        whole = [
-            self._fetch(flow, key, {**options, "start": first})
-            for key in _series_keys(series, complete)
+        stored = set(_series(prior, tidy=tidy))
+        answers = [
+            self._fetch(flow, key, {**options, "start": None})
+            for key in _series_keys(series, stored - set(series))
         ]
-        whole = [f[_series(f, tidy=tidy).isin(series)] for f in whole if not f.empty]
-        found = {s for f in whole for s in _series(f, tidy=tidy)}
-        if lost := sorted(set(series) - found):
+        answers = [f for f in answers if not f.empty]
+        whole = pd.concat(answers, ignore_index=True) if answers else fresh.iloc[:0]
+        names = _series(whole, tidy=tidy)
+        if lost := sorted(set(series) - set(names)):
             _log.warning(
-                "The Bundesbank sent no rows from %s on for %s; the next update of "
-                "%s asks for them again.",
-                first, _names(lost), path,
+                "The Bundesbank sent no rows for %s; the next update of %s asks for "
+                "them again.",
+                _names(lost), path,
+            )  # fmt: skip
+        begin = min(first, pd.Timestamp(day))
+        kept = names.isin(series) & ~(whole[_DATE] < begin)
+        early = names.isin(set(series) - stored) & ~kept
+        if early.any():
+            _log.warning(
+                "New to %s: %s. Their rows before %s are left out, because the file "
+                "begins there; update once with start='%s' to store them.",
+                path, _names(sorted(set(names[early]))), begin.date(),
+                whole.loc[early, _DATE].min().date(),
             )  # fmt: skip
         rest = fresh[~_series(fresh, tidy=tidy).isin(series)]
-        frames = [f for f in (rest, *whole) if not f.empty]
+        frames = [f for f in (rest, whole[kept]) if not f.empty]
         return pd.concat(frames, ignore_index=True) if frames else rest

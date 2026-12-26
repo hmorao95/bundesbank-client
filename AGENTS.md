@@ -206,8 +206,10 @@ requests, a few seconds apart.
     year, month and day are the last three dimensions
     (`M.DE.S.P.CM1.PP000.R.I.2026.12.23`), and a key may leave them out. Each
     vintage carries the whole history, and `startPeriod` cuts every one of them.
-    `update_csv` therefore asks for a new vintage a second time, from the file's
-    first date (`_completed`). Its unit attributes are `UNIT` and `UNIT_MULT`
+    `update_csv` therefore asks for a new vintage a second time, without a start
+    (`_completed`); one key names several vintages with `+` in the year, the month
+    and the day (`2024+2025.01+12.23+30`, live, 2026-12-26: three vintages, each
+    whole within the bounds). Its unit attributes are `UNIT` and `UNIT_MULT`
     (live, 2026-12-25); whether other dataflows use these names is not known.
   - `detail=nodata` with CSV gives an empty body; with `Accept:
     application/xml` (SDMX-ML generic data) it gives each series' key and

@@ -3,6 +3,8 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import logging  # For the levels of the captured log
+import os  # For the operating system and its folder
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - for reading a file's access rights
 from pathlib import Path  # For the temporary CSV paths
 from typing import Any, cast  # For loose options and a deliberately bad look-back
 
@@ -240,7 +242,7 @@ def test_update_csv_stores_a_new_vintage_whole(
     *,
     tidy: bool,
 ) -> None:
-    """This function checks that a vintage new to the file is fetched from the file's first date, and alone."""
+    """This function checks that a vintage new to the file is fetched whole, and alone."""
     path, client = tmp_path / "prices.csv", Bundesbank()
     client.update_csv(path, "BBKRT", "M", tidy=tidy)
     vintages.publish("M.2026.12.23", _months("1970-01", "2026-11"))
@@ -249,7 +251,7 @@ def test_update_csv_stores_a_new_vintage_whole(
     assert len(delta) == 683
     assert vintages.calls[1:] == [
         ("M", {"lang": "en", "startPeriod": "2003-10-02"}),
-        ("M.2026.12.23", {"lang": "en", "startPeriod": "1970-01-01"}),
+        ("M.2026.12.23", {"lang": "en"}),
     ]
     assert "M.2026.12.23" in caplog.text
     whole = tmp_path / "whole.csv"
@@ -280,21 +282,36 @@ def test_update_csv_leaves_complete_vintages_alone(
     assert counts.loc["M.2026.12.23", "count"] == 669
 
 
+@pytest.mark.parametrize(
+    ("first", "begins"), [("2010", "2010-01-01"), ("2026", "2024-10-01")]
+)
 def test_update_csv_new_series_from_the_file_start(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    first: str,
+    begins: str,
 ) -> None:
     """This function checks that a currency added to the key gets the file's period, not only two years."""
     service = _use(monkeypatch, RowService("BBEX3", ["BBK_STD_FREQ", "BBK_STD_AREA"]))
     service.publish("M.US", _months("1999-01", "2026-10"))
-    service.publish("M.IS", _months("1999-01", "2026-10"))
+    service.publish("M.IS", _months("1998-02", "2026-10"))
     path, client = tmp_path / "fx.csv", Bundesbank()
-    client.update_csv(path, "BBEX3", "M.US", start="2010")
+    client.update_csv(path, "BBEX3", "M.US", start=first)
     client.update_csv(path, "BBEX3", "M.US+IS")
     stored = pd.read_csv(path, dtype=str)
+    # The window begins before a file of 2026: it is the first date then.
     assert stored.groupby("key")["date"].min().to_dict() == {
-        "M.IS": "2010-01-01",
-        "M.US": "2010-01-01",
+        "M.IS": begins,
+        "M.US": begins,
     }
+    # The rows that the file's first date cuts are named, with the way out.
+    assert f"New to {path}: M.IS." in caplog.text
+    assert "start='1998-02-01'" in caplog.text
+    client.update_csv(path, "BBEX3", "M.US+IS", start="1998-02-01")
+    whole = tmp_path / "whole.csv"
+    client.update_csv(whole, "BBEX3", "M.US+IS")
+    assert path.read_bytes() == whole.read_bytes()
 
 
 @pytest.mark.parametrize("tidy", [False, True])
@@ -344,6 +361,10 @@ def test_update_csv_without_an_answer_for_a_new_series(
     assert len(client.update_csv(path, "BBKRT", "M")) == 683
 
 
+# pandas 2.2 warns when wrapkit joins the stored unit column, which is empty.
+@pytest.mark.filterwarnings(
+    "ignore:The behavior of DataFrame concatenation:FutureWarning"
+)
 def test_update_csv_adds_the_unit_to_a_stored_file(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -356,21 +377,24 @@ def test_update_csv_adds_the_unit_to_a_stored_file(
     service.publish("M.2026.11.30", _months("1970-01", "2026-10"), unit="2021=100")
     path, client = tmp_path / "prices.csv", Bundesbank()
     client.update_csv(path, "BBKRT", "M", tidy=True)
-    whole = path.read_bytes()
     # A file as 0.3.0 wrote it: the same rows, no unit.
     old = pd.read_csv(path, dtype=str).assign(unit=None)
     old.to_csv(path, index=False)
-    client.update_csv(path, "BBKRT", "M", tidy=True, start="2020")
+    assert client.update_csv(path, "BBKRT", "M", tidy=True, start="2020").empty
     assert "start='1970-01-01'" in caplog.text  # its other rows still lack it
+    service.publish("M.2026.11.30", ["2010-06"], "1.6", "2021=100")
+    # Only the row with another value is a revision.
     delta = client.update_csv(path, "BBKRT", "M", tidy=True)
-    assert len(delta) == len(old) - 82  # those of 2020 on have it already
-    assert path.read_bytes() == whole
-    assert [asked for asked, _ in service.calls[2:]] == [
+    assert delta[["value", "unit"]].to_numpy().tolist() == [[1.6, "2021=100"]]
+    whole = tmp_path / "whole.csv"
+    client.update_csv(whole, "BBKRT", "M", tidy=True)
+    assert path.read_bytes() == whole.read_bytes()
+    assert [asked for asked, _ in service.calls[2:4]] == [
         "M",
         "M.2005+2026.11.24+30",
     ]
     assert client.update_csv(path, "BBKRT", "M", tidy=True).empty
-    assert len(service.calls) == 5
+    assert len(service.calls) == 6
 
 
 @pytest.fixture
@@ -402,35 +426,100 @@ def test_update_csv_of_a_file_saved_with_series(
     delta = client.update_csv(path, "BBEX3", "M.US+JP")
     assert new["key"].tolist() == ["BBEX3.M.US"]
     assert delta["key"].value_counts().to_dict() == {"BBEX3.M.JP": 82, "BBEX3.M.US": 1}
-    assert rates.calls[-1] == ("M.JP", {"lang": "en", "startPeriod": "2020-01-01"})
+    assert rates.calls[-1] == ("M.JP", {"lang": "en"})
     whole = tmp_path / "whole.csv"
     _saved(whole, "BBEX3.M.JP", "BBEX3.M.US")
     assert path.read_bytes() == whole.read_bytes().replace(b"\r\n", b"\n")
 
 
 def test_update_csv_of_a_file_that_holds_rows_twice(
-    rates: RowService, tmp_path: Path
+    rates: RowService, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """This function checks that a file with both spellings is refused before any request, and that the way out works."""
+    """This function checks that a file with both spellings is repaired, and that the row fetched later is kept."""
     path, client = tmp_path / "fx.csv", Bundesbank()
     full = _saved(path, "BBEX3.M.US")
-    # What an update by 0.3.0 left: the last two years again under the short key.
-    window = client.data("BBEX3", "M.US", start="2024-10")
-    both = pd.concat([full, window])
-    both.to_csv(path, index=False)
-    written, asked = path.read_bytes(), len(rates.calls)
-    with pytest.raises(ValueError, match="with and without the dataflow") as error:
-        client.update_csv(path, "BBEX3", "M.US")
-    assert "does not begin with 'BBEX3.'" in str(error.value)
-    assert path.read_bytes() == written
-    assert len(rates.calls) == asked
-    with pytest.raises(ValueError, match="The existing extract names series with"):
-        client.new_observations(both, "BBEX3", "M.US")
-    stored = pd.read_csv(path, dtype=str)
-    stored[stored["key"].str.startswith("BBEX3.")].to_csv(path, index=False)
+    # What an update by 0.3.0 left: the last two years again under the short
+    # key, with a new month and a revised one.
     rates.publish("M.US", ["2026-11"])
-    assert len(client.update_csv(path, "BBEX3", "M.US")) == 1
-    assert len(pd.read_csv(path)) == 83
+    rates.publish("M.US", ["2026-09"], "1.6")
+    both = pd.concat([full, client.data("BBEX3", "M.US", start="2024-10")])
+    both.to_csv(path, index=False)
+    assert client.new_observations(both, "BBEX3", "M.US").empty
+    rates.publish("M.US", ["2026-12"])
+    delta = client.update_csv(path, "BBEX3", "M.US")
+    assert delta["time_period"].tolist() == ["2026-12"]
+    assert f"{path} had keys with and without 'BBEX3.'" in caplog.text
+    assert "of 25 rows stored twice" in caplog.text
+    whole = tmp_path / "whole.csv"
+    _saved(whole, "BBEX3.M.US")
+    assert path.read_bytes() == whole.read_bytes().replace(b"\r\n", b"\n")
+    caplog.clear()
+    assert client.update_csv(path, "BBEX3", "M.US").empty
+    assert not caplog.text
+
+
+def test_update_csv_of_a_file_with_a_series_under_the_short_key(
+    rates: RowService, tmp_path: Path
+) -> None:
+    """This function checks that a series stored under the short key only gets its full id, and no second set of rows."""
+    path, client = tmp_path / "fx.csv", Bundesbank()
+    pd.concat([client.series("BBEX3.M.US"), client.data("BBEX3", "M.JP")]).to_csv(
+        path, index=False
+    )
+    assert client.update_csv(path, "BBEX3", "M.US+JP").empty
+    whole = tmp_path / "whole.csv"
+    _saved(whole, "BBEX3.M.JP", "BBEX3.M.US")
+    assert path.read_bytes() == whole.read_bytes().replace(b"\r\n", b"\n")
+
+
+def _rights(path: Path) -> list[bytes]:
+    """This function lists who may do what with a file on Windows, as ``icacls`` shows it."""
+    icacls = Path(os.environ["SYSTEMROOT"], "System32", "icacls.exe")
+    # Run in the file's folder, so that the output starts with the bare name.
+    shown = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - a fixed system program
+        [icacls, path.name], cwd=path.parent, capture_output=True, check=True
+    )
+    lines = shown.stdout.removeprefix(path.name.encode()).splitlines()
+    return [line.strip() for line in lines if b":(" in line]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access rights")
+def test_repaired_file_has_the_rights_of_its_folder(tmp_path: Path) -> None:
+    """This function checks that whoever may read the folder may read a file written over another."""
+    icacls = Path(os.environ["SYSTEMROOT"], "System32", "icacls.exe")
+    # pytest's folders are private: let the group Users (S-1-5-32-545) read this one.
+    subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - a fixed system program
+        [icacls, tmp_path, "/grant", "*S-1-5-32-545:(OI)(CI)R"],
+        capture_output=True,
+        check=True,
+    )
+    path, direct = tmp_path / "fx.csv", tmp_path / "direct.csv"
+    for file in (path, direct):
+        file.write_bytes(b"x")
+    incremental._replace(path, pd.DataFrame({"key": ["M"]}))
+    assert path.read_bytes() == b"key\nM\n"
+    assert _rights(path) == _rights(direct)
+    assert len(_rights(direct)) > 1
+
+
+def test_repair_where_no_folder_may_be_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This function checks that a folder that refuses new entries is an error at once, and the file stays."""
+    path, tried = tmp_path / "fx.csv", []
+    path.write_bytes(b"earlier")
+
+    def refuse(folder: object, *_: object, **__: object) -> None:
+        """This function refuses a new folder, as a system does without the right to add one."""
+        tried.append(folder)
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr("os.mkdir", refuse)
+    with pytest.raises(PermissionError, match="Access is denied"):
+        incremental._replace(path, pd.DataFrame({"key": ["M"]}))
+    assert len(tried) == 1
+    assert path.read_bytes() == b"earlier"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_update_csv_of_a_file_with_another_dataflow(

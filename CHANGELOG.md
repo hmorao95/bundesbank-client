@@ -17,9 +17,11 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   the months of the look-back window (two years before the oldest vintage
   ends), without a warning, and later runs did not add the rest. So did a code
   added to the key, or a series that the Bundesbank added under a wildcard. A
-  new series is now fetched from the file's first stored date, alone: one more
-  request in the run in which it appears, none in the others. With a `start`
-  of your own, the start is kept and a warning names the series it cuts.
+  new series is now fetched whole, alone, and stored from the file's first date
+  on: one more request, seldom two, in the run in which it appears, none in the
+  others. If it begins before that date, a warning gives the `start` that adds
+  its earlier rows. With a `start` of your own, the start is kept and a warning
+  names the series it cuts.
 
   **Files to complete:** files of `BBKRT` kept with a key that leaves the
   release date open, and any file whose key has a wildcard or has grown, if they
@@ -45,21 +47,20 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   the dataflow, so an update stored the last two years a second time under the
   other spelling. It now writes the spelling that the file has, and
   `new_observations()` no longer calls every row of such a file new. A file with
-  series of several dataflows, or of another one, is refused with a `ValueError`
-  before anything is asked for. Tidy files have no `key` and were not affected.
+  series of another dataflow is refused with a `ValueError` before anything is
+  asked for. Tidy files have no `key` and were not affected.
 
-  **Files to repair:** long files that were saved with `series()` and then
-  updated with an earlier version. They hold both spellings in `key`, and
-  `update_csv()` now refuses them with a `ValueError` that names the way out.
-  Delete the rows whose key does not begin with the dataflow, then update again:
+  **Files that the next update repairs:** long files that were saved with
+  `series()` and then updated with an earlier version. Sums and counts over them
+  are too high. To recognise one, look for keys of both spellings:
 
   ```python
   stored = pd.read_csv("usd.csv", dtype=str)
-  stored[stored["key"].str.startswith("BBEX3.")].to_csv("usd.csv", index=False)
-  bbk.update_csv("usd.csv", "BBEX3", "D.USD.EUR.BB.AC.000")
+  stored["key"].str.startswith("BBEX3.").value_counts()  # both True and False
   ```
 
-  Or delete the file and fetch it again.
+  `update_csv()` then writes the full id in every key and keeps one row per date,
+  the one fetched later. A warning in the log says so.
 - A query with an `end` returns nothing after it when the key leaves the
   frequency open (`.DE.AAA...`, or no key). The Bundesbank does not apply such an
   end: asked for October 2019 to June 2020, it sent the quarters up to the second
@@ -83,11 +84,12 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   levels of vintages with different units are not comparable. Values were right
   and are unchanged, and the long shape always had the unit.
 
-  **Files to update:** tidy files of `BBKRT`. The next `update_csv()` without
-  `start` reads their series once more from the file's first date (one more
-  request) and fills in the unit in the rows that are there; it returns all of
-  them as revised. This also completes the vintages that such a file holds in
-  part. Fetch other saved tables again if you need the unit.
+  **Files that the next update completes:** tidy files of `BBKRT`; their `unit`
+  column is empty. `update_csv()` without `start` reads their series once more
+  (one more request) and fills in the unit in the rows that are there. It returns
+  only the rows that are new or have another value. This also completes the
+  vintages that such a file holds in part. `new_observations()` returns the rows
+  that lack the unit. Fetch other saved tables again if you need it.
 - A dimension named twice in `--dims` is an error that shows the form for several
   codes, `BBK_STD_CURRENCY=USD+JPY`. With `BBK_STD_CURRENCY` given once as `USD`
   and once as `JPY`, the command asked for `JPY` only, without a message.

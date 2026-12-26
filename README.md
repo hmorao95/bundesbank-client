@@ -217,14 +217,16 @@ With the extra installed (`bundesbank-client[polars]`), `as_polars=True` on
   default) before the earliest of the series' last stored dates, so a series
   that lags the others is re-read too. Pass `start` to choose the window
   yourself, or a larger `lookback_days` for older revisions.
-- A series in the answer that the file does not hold yet is fetched from the
-  file's first stored date: a code added to the key, or a vintage published
-  since the last run in the real-time dataflow `BBKRT`, which has one series
-  per publication date. So is a series that a tidy file holds without the unit
-  the service sends. That takes one more request, for these series alone
-  (several only when one key cannot name them without naming others that are
-  stored in full). If you chose `start` yourself, it is kept, and a warning in
-  the log names the series it cuts.
+- A series in the answer that the file does not hold yet is fetched whole and
+  stored from the file's first date on: a code added to the key, or a vintage
+  published since the last run in the real-time dataflow `BBKRT`, which has one
+  series per publication date. If it begins before the file does, a warning in
+  the log gives the `start` that adds its earlier rows. A series that a tidy
+  file holds without the unit the service sends is fetched in the same way. That
+  takes one more request, for these series alone (several only when one key
+  cannot name them without naming others that are stored in full). If you chose
+  `start` yourself, it is kept, and a warning in the log names the series it
+  cuts.
 - A new series is noticed by its rows in the look-back window. One that ended
   before the window is not: after widening the key, run once with the file's
   first date as `start`.
@@ -236,14 +238,16 @@ With the extra installed (`bundesbank-client[polars]`), `as_polars=True` on
   `wrapkit.incremental.SchemaChangeError` instead of mixing rows.
 - A long file saved with `series` (`bundesbank series ... --out usd.csv`) can be
   updated too, with the dataflow and the key of its series. Its `key` column
-  keeps the full ids. A file with series of several dataflows is refused.
+  keeps the full ids. A file that an earlier version updated has some of its rows
+  under both spellings; the next update joins them and keeps the row fetched
+  later. A file with series of several dataflows is refused.
 - The service sends an attribute column only when an observation in the answer
   uses it: `obs_status` is absent when nothing is flagged. In the long shape
   the file keeps every attribute column it ever had, and a row whose answer
   came without the column has an empty field there.
 
-It returns only the new or revised rows. Use the same key and filters on
-every run. `new_observations(existing, flow, key, ...)` returns that delta
+It returns only the new or revised rows, not those that only got their unit. Use
+the same key and filters on every run. `new_observations(existing, flow, key, ...)` returns that delta
 for a DataFrame or CSV path without writing anything. It makes one request: with
 a `start`, a series new to the extract comes without its earlier rows.
 
