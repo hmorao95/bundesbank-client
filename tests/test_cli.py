@@ -116,6 +116,15 @@ def test_cli_bad_dims(service: FakeService) -> None:
         run_cli(["build-key", "BBEX3", "--dims", "BBK_STD_FREQ"])
 
 
+@pytest.mark.parametrize("second", ["BBK_STD_CURRENCY", " bbk_std_currency "])
+def test_cli_dimension_given_twice(service: FakeService, second: str) -> None:
+    """This function checks that a dimension named twice in --dims is an error that shows the form for several codes."""
+    dims = f"BBK_STD_CURRENCY=USD;{second}=JPY"
+    with pytest.raises(ValueError, match=r"twice.*BBK_STD_CURRENCY=USD\+JPY"):
+        run_cli(["build-key", "BBEX3", "--dims", dims])
+    assert not service.calls
+
+
 def test_main_error_exit(
     service: FakeService, capsys: pytest.CaptureFixture[str]
 ) -> None:

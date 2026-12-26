@@ -77,6 +77,12 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   `start` reads their series once more from the file's first date (one more
   request) and fills in the unit in the rows that are there; it returns all of
   them as revised. Fetch other saved tables again if you need the unit.
+- A dimension named twice in `--dims` is an error that shows the form for several
+  codes, `BBK_STD_CURRENCY=USD+JPY`. With `BBK_STD_CURRENCY` given once as `USD`
+  and once as `JPY`, the command asked for `JPY` only, without a message.
+
+  **Files to fetch again:** those made with a dimension named twice; they lack
+  the codes named first.
 - `series()` returns each row once when two ids cover the same series: an id
   given twice, or a wildcard (`BBEX3.M..EUR.BB.AC.A01`) next to one of its
   series. The long and the tidy shape had such rows twice. Only rows that are

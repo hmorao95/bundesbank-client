@@ -305,7 +305,8 @@ uv run bundesbank data BBEX3 M.USD+JPY.EUR.BB.AC.A01 --start 2020 --end 2024 --t
 uv run bundesbank update-csv fx.csv BBEX3 M.USD+JPY.EUR.BB.AC.A01 --start 2000 --tidy
 ```
 
-`--dims` takes `DIMENSION=CODE` pairs separated by `;`. `series` takes one id
+`--dims` takes `DIMENSION=CODE` pairs separated by `;`, with several codes of a
+dimension joined by `+` (naming it twice is an error). `series` takes one id
 or several separated by commas. Printed long frames show the key, period,
 value, status, unit and multiplier; `--out` writes every column and picks the
 format from the suffix (`.csv`, `.xlsx`, `.parquet`, `.json`). `--lang de`
