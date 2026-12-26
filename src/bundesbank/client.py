@@ -147,21 +147,24 @@ _PACKAGE = "bundesbank"
 #: Root of the Bundesbank's SDMX web service.
 BASE_URL = "https://api.statistiken.bundesbank.de/rest"
 
+# Where the service is documented.
+_HELP_PAGE = "https://statistiken.bundesbank.de/statistiken-en/help-991452?article=bundesbank-sdmx-web-service-api-991448"
+
 # The terms of use of the website and the statistics.
 _TERMS_PAGE = (
     "https://www.bundesbank.de/en/homepage/user-information/terms-of-use-642972"
 )
 
 #: The request limit this client keeps to. The Bundesbank publishes no limit
-#: (its SDMX help pages and terms of use, read 2026-12-11, name none), so the
+#: (its SDMX help page and terms of use name none), so the
 #: client keeps a conservative 30 requests a minute, one every two seconds.
 #: Every client in the process shares it.
 RATE_LIMIT = RateLimit(
     per_minute=30,
     source=(
-        f"no published limit (the terms of use, {_TERMS_PAGE}, and the "
-        "Bundesbank's help pages for its SDMX web service, read 2026-12-11, name "
-        "none); a conservative 30 a minute"
+        f"no published limit ({_HELP_PAGE}, read 2026-12-26, and the terms of "
+        f"use, {_TERMS_PAGE}, read 2026-12-11, name none); a conservative 30 a "
+        "minute"
     ),
 )
 

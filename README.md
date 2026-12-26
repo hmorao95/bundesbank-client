@@ -250,12 +250,12 @@ a `start`, a series new to the extract comes without its earlier rows.
 ## Request limits
 
 The Bundesbank publishes **no request limit** for its SDMX web service: its
+[help page](https://statistiken.bundesbank.de/statistiken-en/help-991452?article=bundesbank-sdmx-web-service-api-991448)
+(read 26 December 2026) and its
 [terms of use](https://www.bundesbank.de/en/homepage/user-information/terms-of-use-642972)
-and its help pages for the web service name none (read 11 December 2026), nor
-does the description of the interface that the API host offers (read 25
-December 2026). The help pages have since moved within the Bundesbank's website:
-look there for "SDMX web service". This client keeps a conservative limit of its
-own, defined as `bundesbank.RATE_LIMIT`:
+(read 11 December 2026) name none, nor does the description of the interface that
+the API host offers (read 25 December 2026). This client keeps a conservative
+limit of its own, defined as `bundesbank.RATE_LIMIT`:
 
 - **30 requests a minute**, one every two seconds, counting every request to
   `api.statistiken.bundesbank.de` (metadata queries and retries too). The

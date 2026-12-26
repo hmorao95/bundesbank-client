@@ -128,12 +128,12 @@ requests, a few seconds apart.
 
 ### Limits and terms
 
-- **No published rate limit.** The SDMX help pages (data and metadata
-  interface, read 2026-12-11) and the terms of use name none, nor does the
-  OpenAPI description on the API host (read 2026-12-25). The help pages' address
-  then, under `www.bundesbank.de/en/statistics`, has answered 404 since
-  2026-12-25 at the latest, so public texts link to the terms of use and name
-  the help pages in words; there is no
+- **No published rate limit.** The SDMX help page and the terms of use name
+  none, nor does the OpenAPI description on the API host (read 2026-12-25). The
+  help pages' first address, under `www.bundesbank.de/en/statistics`, has
+  answered 404 since 2026-12-25 at the latest; the page is now
+  `https://statistiken.bundesbank.de/statistiken-en/help-991452?article=bundesbank-sdmx-web-service-api-991448`
+  (read 2026-12-26; it also lists the period form of each frequency). There is no
   `robots.txt` on the API host (404). `RATE_LIMIT = RateLimit(per_minute=30)`
   with throttle key `api.statistiken.bundesbank.de` is the client's own,
   conservative choice. No 429 and no bot challenge were seen; answers carry
