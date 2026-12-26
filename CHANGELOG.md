@@ -35,7 +35,8 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   A series that was cut begins about two years before the earliest last date in
   the file, where the others begin decades earlier (some series do begin late at
   the Bundesbank). An update does not find these gaps by itself, as the file
-  already holds the series. Run `update_csv()` once with the file's first date as
+  already holds the series (except in tidy files of `BBKRT`, see the unit
+  below). Run `update_csv()` once with the file's first date as
   `start` (`start="1970-01-01"`, `--start 1970-01-01`), which adds the missing
   rows, or delete the file and run the same call again.
 - A long CSV saved with `series()` (`bundesbank series ... --out usd.csv`, as in
@@ -76,7 +77,8 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   **Files to update:** tidy files of `BBKRT`. The next `update_csv()` without
   `start` reads their series once more from the file's first date (one more
   request) and fills in the unit in the rows that are there; it returns all of
-  them as revised. Fetch other saved tables again if you need the unit.
+  them as revised. This also completes the vintages that such a file holds in
+  part. Fetch other saved tables again if you need the unit.
 - A dimension named twice in `--dims` is an error that shows the form for several
   codes, `BBK_STD_CURRENCY=USD+JPY`. With `BBK_STD_CURRENCY` given once as `USD`
   and once as `JPY`, the command asked for `JPY` only, without a message.
