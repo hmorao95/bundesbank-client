@@ -57,6 +57,20 @@ def test_cli_data_and_series(service: FakeService, tmp_path: Path) -> None:
     assert "No observations." in run_cli(["data", "BBEX3", "Q.X.EUR.BB.AC.000"])
 
 
+def test_cli_prints_the_real_time_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This function checks that a printed long frame shows the unit of the real-time dataflow."""
+    rows = RowService("BBKRT", ["BBK_STD_FREQ"], ("UNIT", "UNIT_MULT"))
+    rows.publish("M", ["2026-10"], unit="2021=100")
+    monkeypatch.setattr(
+        Bundesbank,
+        "_request",
+        lambda _self, path, params=(), **_: rows.request(path, params),
+    )
+    text = run_cli(["data", "BBKRT", "M"])
+    assert "unit unit_mult" in text
+    assert "2021=100" in text
+
+
 def test_cli_update_and_lang(service: FakeService, tmp_path: Path) -> None:
     """This function checks that update-csv writes new rows and that --lang reaches the query."""
     path = tmp_path / "fx.csv"

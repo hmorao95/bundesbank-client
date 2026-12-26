@@ -4,8 +4,8 @@ This module reads the service's SDMX-CSV data answers and builds the frame shape
 SDMX parsing (the SDMX-CSV reader, the wide and tidy reshapes) comes from
 :mod:`wrapkit.sdmx`. What is the Bundesbank's own stays here: its SDMX-CSV
 uses ``;`` between fields when the answer is in German (:func:`_comma_csv`),
-and its unit attributes are ``BBK_UNIT`` and ``BBK_UNIT_MULT``
-(:func:`_to_tidy`).
+and its unit attributes are ``BBK_UNIT`` and ``BBK_UNIT_MULT``, in the
+real-time dataflow ``UNIT`` and ``UNIT_MULT`` (:func:`_to_tidy`).
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -40,6 +40,10 @@ _LABEL = sdmx.LABEL
 # The Bundesbank's unit attributes, in the long frame.
 _UNIT = "bbk_unit"
 _UNIT_MULT = "bbk_unit_mult"
+
+# The same attributes in the real-time dataflow (BBKRT).
+_PLAIN_UNIT = "unit"
+_PLAIN_UNIT_MULT = "unit_mult"
 
 
 def _comma_csv(text: str) -> str:
@@ -92,7 +96,8 @@ def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     This function reshapes a long frame to the tidy shape.
 
     The unit is the ``BBK_UNIT`` attribute with ``BBK_UNIT_MULT`` (a power of
-    ten) folded in: ``EUR millions``.
+    ten) folded in: ``EUR millions``. An answer without ``BBK_UNIT`` (the
+    real-time dataflow) has it in ``UNIT`` and ``UNIT_MULT``.
 
     Args:
         frame (pd.DataFrame): The typed long frame.
@@ -102,11 +107,12 @@ def _to_tidy(frame: pd.DataFrame) -> pd.DataFrame:
     """
     # wrapkit.sdmx.to_tidy reads the multiplier from a column named unit_mult.
     renamed = (
-        frame.rename(columns={_UNIT_MULT: "unit_mult"})
-        if "unit_mult" not in frame.columns
+        frame.rename(columns={_UNIT_MULT: _PLAIN_UNIT_MULT})
+        if _PLAIN_UNIT_MULT not in frame.columns
         else frame
     )
-    return sdmx.to_tidy(renamed, unit=_UNIT, dims=sdmx.dimension_columns(frame))
+    unit = _UNIT if _UNIT in frame.columns else _PLAIN_UNIT
+    return sdmx.to_tidy(renamed, unit=unit, dims=sdmx.dimension_columns(frame))
 
 
 def _shaped(

@@ -65,8 +65,8 @@ a User-Agent of its own) and overrides two documented hooks: `_check`
 What stays here: the request choke point and error handling (`client.py`),
 the Bundesbank's CSV quirk (`sdmx_data._comma_csv`), day bounds
 (`periods._bounds`), series ids (`keys.split_series_id`), the tidy unit from
-`BBK_UNIT`/`BBK_UNIT_MULT` (`sdmx_data._to_tidy`), `availability`, the
-look-back update (`incremental.py`) and the CLI (`cli.py`).
+`BBK_UNIT`/`BBK_UNIT_MULT` or `UNIT`/`UNIT_MULT` (`sdmx_data._to_tidy`),
+`availability`, the look-back update (`incremental.py`) and the CLI (`cli.py`).
 
 ## Setup
 
@@ -191,7 +191,8 @@ requests, a few seconds apart.
     (`M.DE.S.P.CM1.PP000.R.I.2026.12.23`), and a key may leave them out. Each
     vintage carries the whole history, and `startPeriod` cuts every one of them.
     `update_csv` therefore asks for a new vintage a second time, from the file's
-    first date (`_completed`).
+    first date (`_completed`). Its unit attributes are `UNIT` and `UNIT_MULT`
+    (live, 2026-12-25); whether other dataflows use these names is not known.
   - `detail=nodata` with CSV gives an empty body; with `Accept:
     application/xml` (SDMX-ML generic data) it gives each series' key and
     attributes. `detail=serieskeyonly` gives keys only (XML). Not used: the

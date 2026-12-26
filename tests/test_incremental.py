@@ -344,6 +344,35 @@ def test_update_csv_without_an_answer_for_a_new_series(
     assert len(client.update_csv(path, "BBKRT", "M")) == 683
 
 
+def test_update_csv_adds_the_unit_to_a_stored_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """This function checks that a tidy real-time file without units gets them in its own rows, whole series at a time."""
+    names = ("UNIT", "UNIT_MULT")
+    service = _use(monkeypatch, RowService("BBKRT", _VINTAGES, names))
+    service.publish("M.2005.11.24", _months("1970-01", "2005-10"), unit="2000=100")
+    service.publish("M.2026.11.30", _months("1970-01", "2026-10"), unit="2021=100")
+    path, client = tmp_path / "prices.csv", Bundesbank()
+    client.update_csv(path, "BBKRT", "M", tidy=True)
+    whole = path.read_bytes()
+    # A file as 0.3.0 wrote it: the same rows, no unit.
+    old = pd.read_csv(path, dtype=str).assign(unit=None)
+    old.to_csv(path, index=False)
+    client.update_csv(path, "BBKRT", "M", tidy=True, start="2020")
+    assert "start='1970-01-01'" in caplog.text  # its other rows still lack it
+    delta = client.update_csv(path, "BBKRT", "M", tidy=True)
+    assert len(delta) == len(old) - 82  # those of 2020 on have it already
+    assert path.read_bytes() == whole
+    assert [asked for asked, _ in service.calls[2:]] == [
+        "M",
+        "M.2005+2026.11.24+30",
+    ]
+    assert client.update_csv(path, "BBKRT", "M", tidy=True).empty
+    assert len(service.calls) == 5
+
+
 @pytest.fixture
 def rates(monkeypatch: pytest.MonkeyPatch) -> RowService:
     """This function returns an exchange-rate service with two monthly currencies."""

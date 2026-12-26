@@ -157,7 +157,9 @@ The Bundesbank's attributes `BBK_UNIT` (`EUR`, `USD`, `%`) and
 `BBK_UNIT_MULT` (a power of ten: `6` is millions) say what the numbers are.
 The values are as published, not scaled. The tidy `unit` folds the two
 together: `EUR millions`, `USD`. The long frame keeps both as `bbk_unit` and
-`bbk_unit_mult`.
+`bbk_unit_mult`. The real-time dataflow `BBKRT` calls them `UNIT` and
+`UNIT_MULT` (`unit` and `unit_mult` in the long frame); its unit names the base
+year of an index (`2021=100`), which changes from one vintage to another.
 
 ## Output shapes
 
@@ -188,7 +190,7 @@ use the Bundesbank's ids in lower case:
 | `date` | the period start (`datetime64[ns]`) |
 | the key's dimensions | `bbk_std_freq`, `bbk_std_currency`, ... (string codes) |
 | `value` | float |
-| `unit` | `BBK_UNIT` with `BBK_UNIT_MULT` folded in (`EUR millions`), or `<NA>` |
+| `unit` | `BBK_UNIT` with `BBK_UNIT_MULT` folded in (`EUR millions`; in `BBKRT`, `UNIT` with `UNIT_MULT`), or `<NA>` |
 
 Rows are sorted by the dimensions, then date.
 
@@ -209,22 +211,23 @@ With the extra installed (`bundesbank-client[polars]`), `as_polars=True` on
 - A series in the answer that the file does not hold yet is fetched from the
   file's first stored date: a code added to the key, or a vintage published
   since the last run in the real-time dataflow `BBKRT`, which has one series
-  per publication date. That takes one more request, for the new series alone
-  (a second one only when one key cannot name them without naming stored
-  series). If you chose `start` yourself, it is kept, and a warning in the log
-  names the series it cuts.
+  per publication date. So is a series that a tidy file holds without the unit
+  the service sends. That takes one more request, for these series alone
+  (several only when one key cannot name them without naming others that are
+  stored in full). If you chose `start` yourself, it is kept, and a warning in
+  the log names the series it cuts.
 - A new series is noticed by its rows in the look-back window. One that ended
   before the window is not: after widening the key, run once with the file's
   first date as `start`.
 - Rows are upserted on the series key and date (in the tidy shape, the
   dimensions and date). A file with nothing to change is left untouched.
-- A long file saved with `series` (`bundesbank series ... --out usd.csv`) can be
-  updated too, with the dataflow and the key of its series. Its `key` column
-  keeps the full ids. A file with series of several dataflows is refused.
 - The update is wrapkit's `update_frame`: the file is sorted by that key from
   the first run on and has the same bytes on every run, and a stored file with
   other columns (another language, a column added by hand) raises
   `wrapkit.incremental.SchemaChangeError` instead of mixing rows.
+- A long file saved with `series` (`bundesbank series ... --out usd.csv`) can be
+  updated too, with the dataflow and the key of its series. Its `key` column
+  keeps the full ids. A file with series of several dataflows is refused.
 - The service sends an attribute column only when an observation in the answer
   uses it: `obs_status` is absent when nothing is flagged. In the long shape
   the file keeps every attribute column it ever had, and a row whose answer
@@ -232,7 +235,8 @@ With the extra installed (`bundesbank-client[polars]`), `as_polars=True` on
 
 It returns only the new or revised rows. Use the same key and filters on
 every run. `new_observations(existing, flow, key, ...)` returns that delta
-for a DataFrame or CSV path without writing anything.
+for a DataFrame or CSV path without writing anything. It makes one request: with
+a `start`, a series new to the extract comes without its earlier rows.
 
 ## Request limits
 

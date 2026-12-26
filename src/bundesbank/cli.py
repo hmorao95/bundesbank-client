@@ -33,6 +33,8 @@ from bundesbank.incremental import _LOOKBACK_DAYS  # For the default look-back w
 from bundesbank.sdmx_data import (
     _KEY,  # For the key column name
     _PERIOD,  # For the period column name
+    _PLAIN_UNIT,  # For the unit column name of the real-time dataflow
+    _PLAIN_UNIT_MULT,  # For its unit multiplier column name
     _UNIT,  # For the unit column name
     _UNIT_MULT,  # For the unit multiplier column name
     _VALUE,  # For the value column name
@@ -51,7 +53,10 @@ _log = package_logger("bundesbank")
 _CLI_HANDLER_FLAG = "_bundesbank_cli_handler"
 
 # Columns the CLI prints for the long shape, when present.
-_MAIN_COLUMNS = (_KEY, _PERIOD, _VALUE, "obs_status", _UNIT, _UNIT_MULT)
+_MAIN_COLUMNS = (
+    _KEY, _PERIOD, _VALUE, "obs_status",
+    _UNIT, _UNIT_MULT, _PLAIN_UNIT, _PLAIN_UNIT_MULT,
+)  # fmt: skip
 
 
 def _main_columns(frame: pd.DataFrame) -> list[str]:

@@ -35,7 +35,8 @@ reshapes) comes from :mod:`wrapkit.sdmx`. What is the Bundesbank's own stays
 here: its SDMX-CSV uses ``;`` between fields when the answer is in German
 (:func:`_comma_csv`), its period bounds must match a series' frequency
 (:func:`_bounds` sends days), its unit attributes are ``BBK_UNIT`` and
-``BBK_UNIT_MULT``, and its errors are small JSON documents.
+``BBK_UNIT_MULT`` (``UNIT`` and ``UNIT_MULT`` in the real-time dataflow), and
+its errors are small JSON documents.
 
 The command-line interface over the client is in :mod:`bundesbank.cli`.
 
@@ -111,6 +112,8 @@ from bundesbank.sdmx_data import (
     _DIST,  # For the polars install hint
     _KEY,  # For the key column
     _PERIOD,  # For the period column
+    _PLAIN_UNIT,  # For the unit column of the real-time dataflow
+    _PLAIN_UNIT_MULT,  # For its unit multiplier column
     _SOURCE,  # For the source named in errors
     _UNIT,  # For the unit column
     _UNIT_MULT,  # For the unit multiplier column
@@ -732,7 +735,8 @@ class Bundesbank(BaseClient):
         ``wide=True`` pivots to ``date`` plus one column per series key;
         ``tidy=True`` returns the long shape shared with the other wrappers:
         ``date``, the key's dimensions, ``value`` and ``unit`` (``BBK_UNIT``
-        with ``BBK_UNIT_MULT`` folded in: ``EUR millions``).
+        with ``BBK_UNIT_MULT`` folded in: ``EUR millions``; the real-time
+        dataflow calls them ``UNIT`` and ``UNIT_MULT``).
 
         A query that matches nothing (HTTP 404) returns an empty frame. Both
         period bounds are inclusive; a coarser label covers its whole period
@@ -897,8 +901,8 @@ class Bundesbank(BaseClient):
                 {
                     "key": key_text,
                     "title": _attr(last, title, "bbk_title"),
-                    "unit": _attr(last, _UNIT),
-                    "unit_mult": _attr(last, _UNIT_MULT),
+                    "unit": _attr(last, _UNIT, _PLAIN_UNIT),
+                    "unit_mult": _attr(last, _UNIT_MULT, _PLAIN_UNIT_MULT),
                     "first_period": first[_PERIOD],
                     "last_period": last[_PERIOD],
                     "first_date": first[_DATE],
@@ -1041,7 +1045,8 @@ class Bundesbank(BaseClient):
         :meth:`data` and returns the rows whose key (series key and date; in
         the tidy shape the dimensions and date) is not in ``existing``, plus,
         with ``include_revisions``, rows whose values have since changed. Pass
-        ``start`` to limit the fetch.
+        ``start`` to limit the fetch; a series new to the extract then comes
+        without its earlier rows.
 
         Args:
             existing (pd.DataFrame | str | Path): The prior extract (long or
@@ -1101,7 +1106,8 @@ class Bundesbank(BaseClient):
         the file does not hold, such as a newly published vintage of a
         real-time indicator or a code added to the key, is fetched from the
         file's first stored date instead, alone, in a further request (seldom
-        more than one). The rows are upserted on
+        more than one); so is one stored in the tidy shape without the unit
+        that the service sends. The rows are upserted on
         the key (series key and date; in the tidy shape the dimensions and
         date): new rows are appended, changed values overwrite stale ones,
         and stored history is kept. An unchanged file is left untouched. An
@@ -1187,14 +1193,16 @@ class Bundesbank(BaseClient):
             return fresh
         if chosen:
             _log.warning(
-                "Series new to %s: %s. The start you gave leaves out their "
-                "earlier rows; update once with start='%s' to store them.",
+                "Series new to %s, or without a unit there: %s. The start you "
+                "gave leaves out their earlier rows; update once with start='%s' "
+                "to store them.",
                 path, _names(series), first,
             )  # fmt: skip
             return fresh
         _log.info(
-            "Series new to %s: %s. Reading them from %s on", path, _names(series), first
-        )
+            "Series new to %s, or without a unit there: %s. Reading them from %s on",
+            path, _names(series), first,
+        )  # fmt: skip
         complete = set(_series(prior, tidy=tidy)) - set(series)
         whole = [
             self._fetch(flow, key, {**options, "start": first})

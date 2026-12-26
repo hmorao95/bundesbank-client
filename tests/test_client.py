@@ -407,6 +407,17 @@ def test_availability(client: Bundesbank, service: FakeService) -> None:
     assert row["last_value"] == pytest.approx(1.17)
 
 
+def test_availability_of_the_real_time_dataflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This function checks that availability reads the unit from UNIT and UNIT_MULT as well."""
+    text = fixture_text("firstlast_en.csv").replace("BBK_UNIT", "UNIT")
+    monkeypatch.setattr(Bundesbank, "_request", lambda *_args, **_kwargs: text)
+    avail = Bundesbank().availability("BBKRT", "M")
+    assert avail["unit"].tolist() == ["JPY", "USD"]
+    assert avail["unit_mult"].tolist() == ["0", "6"]
+
+
 def test_availability_german_titles(service: FakeService) -> None:
     """This function checks that availability takes German titles when the language is German."""
     service.data["data/BBEX3/D.USD+JPY.EUR.BB.AC.000"] = "data_daily_de.csv"

@@ -205,7 +205,10 @@ def _cut_short(
 
     The rows before ``start`` are in the file for a series it holds. A series
     that is new to it (a newly published vintage of a real-time indicator, a
-    code added to the key) would be stored from ``start`` on only.
+    code added to the key) would be stored from ``start`` on only. In the tidy
+    shape, a series stored without the unit that the answer has would get it
+    from ``start`` on only: versions up to 0.3.0 left out the unit of the
+    real-time dataflow.
 
     Args:
         prior (pd.DataFrame): The stored rows, as text.
@@ -224,8 +227,11 @@ def _cut_short(
         return [], ""
     if _dimensions(prior, tidy=tidy) != _dimensions(fresh, tidy=tidy):
         return [], ""
-    new = set(_series(fresh, tidy=tidy)) - set(_series(prior, tidy=tidy))
-    return sorted(new), first.date().isoformat()
+    then, now = _series(prior, tidy=tidy), _series(fresh, tidy=tidy)
+    cut = set(now) - set(then)
+    if tidy:
+        cut |= set(then[prior["unit"].isna()]) & set(now[fresh["unit"].notna()])
+    return sorted(cut), first.date().isoformat()
 
 
 def _series_keys(series: Iterable[str], others: Iterable[str]) -> list[str]:

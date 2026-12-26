@@ -59,6 +59,17 @@ All of these faults are in every release so far (0.1.0, 0.2.0 and 0.3.0).
   ```
 
   Or delete the file and fetch it again.
+- The tidy shape and `availability()` have the unit of the real-time dataflow
+  `BBKRT`, and the command line prints it. That dataflow calls it `UNIT` and
+  `UNIT_MULT`, not `BBK_UNIT` and `BBK_UNIT_MULT`, so the unit was missing in
+  every row. It says which base year a vintage has (`2015=100`, `2021=100`), so
+  levels of vintages with different units are not comparable. Values were right
+  and are unchanged, and the long shape always had the unit.
+
+  **Files to update:** tidy files of `BBKRT`. The next `update_csv()` without
+  `start` reads their series once more from the file's first date (one more
+  request) and fills in the unit in the rows that are there; it returns all of
+  them as revised. Fetch other saved tables again if you need the unit.
 
 ## [0.3.0] - 2026-12-24
 
